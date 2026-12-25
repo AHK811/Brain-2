@@ -1,7 +1,7 @@
 [project]
 name = "brainlab"
 version = "0.1.0"
-description = "One 105M MoE transformer spec, several language implementations, one benchmark harness"
+description = "Brain-2 multimodal language model and cross-runtime engineering research"
 requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26",
@@ -13,7 +13,7 @@ dependencies = [
 [project.optional-dependencies]
 gpu = ["triton>=3.0"]
 data = ["huggingface_hub>=0.23"]
-encoders = ["transformers>=4.50", "pillow>=10"]
+encoders = ["transformers>=4.50", "pillow>=10", "soundfile>=0.12"]
 voice = ["kokoro>=0.2.3", "soundfile>=0.12"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
@@ -21,6 +21,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 brainlab = "brainlab.cli:main"
 brainlab-train-multimodal = "brainlab.train.multimodal:main"
 brainlab-encode-multimodal = "brainlab.data.encode_multimodal:main"
+brainlab-tts = "brainlab.model.tts:main"
 
 [build-system]
 requires = ["setuptools>=68"]

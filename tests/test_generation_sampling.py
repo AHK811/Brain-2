@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-from brainlab.eval.generate import keep_top_k, keep_top_p
+from brainlab.eval.generate import generate, keep_top_k, keep_top_p
+from brainlab.model.reasoning import ReasoningMode, resolve_reasoning_budget
 
 MIXED = torch.tensor([[5.0, 4.0, 3.0, 2.0, 1.0, 0.0, -1.0, -2.0]])
 
@@ -67,14 +68,6 @@ def test_top_k_keeps_the_requested_count() -> None:
         assert len(kept_indices(keep_top_k(MIXED, k), 1.0)) == k
 
 
-from __future__ import annotations
-
-import torch
-
-from brainlab.eval.generate import generate
-from brainlab.model.reasoning import ReasoningMode, resolve_reasoning_budget
-
-
 class TinyTokenizer:
     vocab_size = 6
     eos_id = 2
@@ -83,10 +76,7 @@ class TinyTokenizer:
     token_bytes = (b"a", b"b", b"", b"<thought>", b"</thought>", b"<pad>")
 
     def special_id(self, spelling: str) -> int:
-        lookup = {
-            "<|thought_start|>": 3,
-            "<|thought_end|>": 4,
-        }
+        lookup = {"<|thought_start|>": 3, "<|thought_end|>": 4}
         return lookup[spelling]
 
     def encode(self, text: str, allow_special: bool = False) -> list[int]:
@@ -115,15 +105,12 @@ def test_reasoning_budgets_have_explicit_caps() -> None:
 
 
 def test_reasoning_auto_requires_difficulty_score() -> None:
-    try:
+    with pytest.raises(ValueError, match="difficulty_score"):
         resolve_reasoning_budget("auto")
-    except ValueError as error:
-        assert "difficulty_score" in str(error)
-    else:
-        raise AssertionError("auto mode must reject an uncalibrated decision")
 
 
 def test_think_generation_forces_a_bounded_thought_to_close() -> None:
+    tokenizer = TinyTokenizer()
     produced, stats = generate(
         ScriptedModel(),
         [1],
@@ -131,18 +118,36 @@ def test_think_generation_forces_a_bounded_thought_to_close() -> None:
         0.0,
         0,
         1.0,
-        TinyTokenizer.eos_id,
+        tokenizer.eos_id,
         0,
         torch.device("cpu"),
         torch.float32,
-        tokenizer=TinyTokenizer(),
+        tokenizer=tokenizer,
         reasoning_mode="think",
     )
-    tokenizer = TinyTokenizer()
     assert produced[0] == tokenizer.special_id("<|thought_start|>")
     assert stats["thought_tokens"] == 128
     assert stats["answer_tokens"] == 21
     assert produced.count(tokenizer.special_id("<|thought_end|>")) == 1
+
+
+@pytest.mark.parametrize("max_new", [0, 1])
+def test_reasoning_requires_room_for_delimiters_and_an_answer(max_new: int) -> None:
+    with pytest.raises(ValueError, match="at least two"):
+        generate(
+            ScriptedModel(),
+            [1],
+            max_new,
+            0.0,
+            0,
+            1.0,
+            TinyTokenizer.eos_id,
+            0,
+            torch.device("cpu"),
+            torch.float32,
+            tokenizer=TinyTokenizer(),
+            reasoning_mode="think",
+        )
 
 
 @pytest.mark.skipif(torch.cuda.is_available(), reason="this host has a GPU, so the guard cannot fire")
@@ -151,4 +156,3 @@ def test_explicit_cuda_request_is_not_silently_run_on_cpu(tmp_path) -> None:
 
     with pytest.raises(SystemExit, match="CUDA is unavailable"):
         main(["--model", str(tmp_path / "unused.safetensors"), "--tokenizer-dir", str(tmp_path), "--device", "cuda"])
-

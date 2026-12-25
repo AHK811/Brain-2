@@ -136,10 +136,17 @@ def generate(
     thought_end: int | None = None
     in_thought = False
     use_thought = reason_by_default or budget.mode in {ReasoningMode.THINK, ReasoningMode.DEEP}
-    thought_limit = max_new if reason_by_default and budget.mode is ReasoningMode.FAST else budget.max_thought_tokens
-    answer_limit = max_new if reason_by_default and budget.mode is ReasoningMode.FAST else budget.max_answer_tokens
     thought_tokens = 0
     answer_tokens = 0
+    if use_thought and max_new < 2:
+        raise GenerationError("reasoning mode needs at least two generated tokens to close thought and answer")
+    if use_thought:
+        requested_thought = budget.max_thought_tokens if budget.mode is not ReasoningMode.FAST else max_new - 2
+        thought_limit = min(requested_thought, max_new - 2)
+        answer_limit = min(budget.max_answer_tokens, max_new - thought_limit - 1)
+    else:
+        thought_limit = 0
+        answer_limit = min(max_new, budget.max_answer_tokens)
     if use_thought:
         thought = control_id(tokenizer, "<|thought_start|>")
         thought_end = control_id(tokenizer, "<|thought_end|>")

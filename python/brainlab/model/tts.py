@@ -69,3 +69,24 @@ class KokoroSpeechOutput:
         destination.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(destination), output.waveform, output.sample_rate)
         return destination
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="brainlab-tts")
+    parser.add_argument("--text", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--lang-code", choices=("a", "b"), default="a")
+    parser.add_argument("--voice", default="af_bella")
+    parser.add_argument("--speed", type=float, default=1.0)
+    args = parser.parse_args(argv)
+    backend = KokoroSpeechOutput(lang_code=args.lang_code, voice=args.voice)
+    output = backend.synthesize(args.text, speed=args.speed)
+    destination = backend.write_wav(output, args.out)
+    print(str(destination))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
