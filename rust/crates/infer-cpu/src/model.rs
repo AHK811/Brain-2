@@ -2,9 +2,9 @@ use crate::attention::{attention_cache_gqa, attention_causal_gqa};
 use crate::golden::load_arrays;
 use crate::kernels::{rmsnorm_row, softmax_row};
 use crate::matmul::linear_tiled;
+use crate::multimodal::{assemble_embeddings, InputSegment};
 use crate::profile;
 use crate::rope::RopeTable;
-use crate::multimodal::{assemble_embeddings, InputSegment};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -674,10 +674,19 @@ impl<'w> Engine<'w> {
     }
 
     /// Runs caller-projected [sequence, d_model] embeddings through the same reference model.
-    pub fn forward_embeddings(&mut self, embeddings: &[f32], seq: usize, logits: &mut [f32]) -> Result<()> {
+    pub fn forward_embeddings(
+        &mut self,
+        embeddings: &[f32],
+        seq: usize,
+        logits: &mut [f32],
+    ) -> Result<()> {
         let weights = self.weights;
         let vocab = self.check_sequence(seq)?;
-        ensure!(logits.len() >= seq * vocab, "logits buffer needs {} floats", seq * vocab);
+        ensure!(
+            logits.len() >= seq * vocab,
+            "logits buffer needs {} floats",
+            seq * vocab
+        );
         self.run_layers_embeddings(embeddings, seq, false)?;
         self.finish(weights, seq, logits)
     }
@@ -691,13 +700,20 @@ impl<'w> Engine<'w> {
     ) -> Result<()> {
         let weights = self.weights;
         let vocab = self.check_sequence(seq)?;
-        ensure!(last_logits.len() >= vocab, "logits row needs {vocab} floats");
+        ensure!(
+            last_logits.len() >= vocab,
+            "logits row needs {vocab} floats"
+        );
         self.run_layers_embeddings(embeddings, seq, true)?;
         self.finish_row(weights, seq - 1, last_logits)
     }
 
     /// Builds a text/image/audio prefix from text token IDs and already-projected media features.
-    pub fn forward_multimodal(&mut self, segments: &[InputSegment<'_>], logits: &mut [f32]) -> Result<()> {
+    pub fn forward_multimodal(
+        &mut self,
+        segments: &[InputSegment<'_>],
+        logits: &mut [f32],
+    ) -> Result<()> {
         let spec = self.weights.spec.clone();
         let token_embeddings = self.weights.tensor("token_emb.weight")?;
         let embeddings = assemble_embeddings(&spec, token_embeddings, segments)?;
@@ -745,11 +761,23 @@ impl<'w> Engine<'w> {
         self.run_layers_after_embedding(seq, store_cache)
     }
 
-    fn run_layers_embeddings(&mut self, embeddings: &[f32], seq: usize, store_cache: bool) -> Result<()> {
+    fn run_layers_embeddings(
+        &mut self,
+        embeddings: &[f32],
+        seq: usize,
+        store_cache: bool,
+    ) -> Result<()> {
         let d = self.weights.spec.d_model;
         self.check_sequence(seq)?;
-        ensure!(embeddings.len() == seq * d, "projected embeddings need {} floats", seq * d);
-        ensure!(embeddings.iter().all(|value| value.is_finite()), "projected embeddings must be finite");
+        ensure!(
+            embeddings.len() == seq * d,
+            "projected embeddings need {} floats",
+            seq * d
+        );
+        ensure!(
+            embeddings.iter().all(|value| value.is_finite()),
+            "projected embeddings must be finite"
+        );
         self.reset();
         let stamp = profile::start();
         self.x[..embeddings.len()].copy_from_slice(embeddings);

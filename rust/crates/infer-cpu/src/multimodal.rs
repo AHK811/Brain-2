@@ -23,7 +23,10 @@ pub fn assemble_embeddings(
         token_embeddings.len(),
         spec.vocab_size * width
     );
-    ensure!(!segments.is_empty(), "multimodal input needs at least one segment");
+    ensure!(
+        !segments.is_empty(),
+        "multimodal input needs at least one segment"
+    );
 
     let mut output = Vec::new();
     let mut sequence = 0usize;
@@ -44,7 +47,10 @@ pub fn assemble_embeddings(
                 }
             }
             InputSegment::ImageEmbeddings(values) | InputSegment::AudioEmbeddings(values) => {
-                ensure!(!values.is_empty(), "media embedding segment cannot be empty");
+                ensure!(
+                    !values.is_empty(),
+                    "media embedding segment cannot be empty"
+                );
                 ensure!(
                     values.len().is_multiple_of(width),
                     "media embedding length {} is not divisible by d_model {width}",
@@ -118,10 +124,8 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                4.0, 5.0, 6.0, 7.0,
-                100.0, 101.0, 102.0, 103.0,
-                200.0, 201.0, 202.0, 203.0,
-                12.0, 13.0, 14.0, 15.0,
+                4.0, 5.0, 6.0, 7.0, 100.0, 101.0, 102.0, 103.0, 200.0, 201.0, 202.0, 203.0, 12.0,
+                13.0, 14.0, 15.0,
             ]
         );
     }
@@ -130,25 +134,32 @@ mod tests {
     fn rejects_bad_media_width_and_nonfinite_values() {
         let spec = spec();
         let table = vec![0.0; 16];
-        assert!(assemble_embeddings(
-            &spec, &table, &[InputSegment::ImageEmbeddings(&[1.0, 2.0, 3.0])]
-        ).is_err());
-        assert!(assemble_embeddings(
-            &spec, &table, &[InputSegment::AudioEmbeddings(&[1.0, f32::NAN, 3.0, 4.0])]
-        ).is_err());
+        assert!(
+            assemble_embeddings(
+                &spec,
+                &table,
+                &[InputSegment::ImageEmbeddings(&[1.0, 2.0, 3.0])]
+            )
+            .is_err()
+        );
+        assert!(
+            assemble_embeddings(
+                &spec,
+                &table,
+                &[InputSegment::AudioEmbeddings(&[1.0, f32::NAN, 3.0, 4.0])]
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn rejects_overlong_sequences_and_unknown_tokens() {
         let spec = spec();
         let table = vec![0.0; 16];
-        assert!(assemble_embeddings(
-            &spec,
-            &table,
-            &[InputSegment::TextTokens(&[0, 1, 2, 3, 0])]
-        ).is_err());
-        assert!(assemble_embeddings(
-            &spec, &table, &[InputSegment::TextTokens(&[4])]
-        ).is_err());
+        assert!(
+            assemble_embeddings(&spec, &table, &[InputSegment::TextTokens(&[0, 1, 2, 3, 0])])
+                .is_err()
+        );
+        assert!(assemble_embeddings(&spec, &table, &[InputSegment::TextTokens(&[4])]).is_err());
     }
 }

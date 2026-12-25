@@ -394,7 +394,10 @@ impl AcceleratorEngine {
     }
 
     fn assemble_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<(Tensor, usize)> {
-        ensure!(!segments.is_empty(), "multimodal input needs at least one segment");
+        ensure!(
+            !segments.is_empty(),
+            "multimodal input needs at least one segment"
+        );
         let token_embedding = self.tensor("token_emb.weight")?;
         let mut pieces = Vec::with_capacity(segments.len());
         let mut sequence = 0usize;
@@ -413,7 +416,10 @@ impl AcceleratorEngine {
                 }
                 InputSegment::ImageEmbeddings(values) | InputSegment::AudioEmbeddings(values) => {
                     let width = self.spec.d_model;
-                    ensure!(!values.is_empty(), "media embedding segment cannot be empty");
+                    ensure!(
+                        !values.is_empty(),
+                        "media embedding segment cannot be empty"
+                    );
                     ensure!(
                         values.len().is_multiple_of(width),
                         "media embedding length {} is not divisible by d_model {width}",
