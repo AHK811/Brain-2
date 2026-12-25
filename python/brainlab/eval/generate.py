@@ -146,7 +146,7 @@ def generate(
         answer_limit = min(budget.max_answer_tokens, max_new - thought_limit - 1)
     else:
         thought_limit = 0
-        answer_limit = min(max_new, budget.max_answer_tokens)
+        answer_limit = max_new
     if use_thought:
         thought = control_id(tokenizer, "<|thought_start|>")
         thought_end = control_id(tokenizer, "<|thought_end|>")

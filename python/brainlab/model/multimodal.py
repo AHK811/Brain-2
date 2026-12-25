@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import torch
+from safetensors import safe_open
+from safetensors.torch import load_file
 from torch import Tensor, nn
 
 
@@ -60,6 +62,62 @@ class ModalityResampler(nn.Module):
         return hidden + self.modality_embedding.to(dtype=hidden.dtype)
 
 
+class MediaConditionedView(nn.Module):
+    """Inference view that binds media features to ordinary token-based generation.
+
+    This compatibility path recomputes the full multimodal context on every decode
+    step because the current multimodal wrapper does not expose a merged KV cache.
+    It is correct but slower than the text-only cached path.
+    """
+
+    def __init__(
+        self,
+        model: "BrainMultimodalLM",
+        *,
+        image_features: Tensor | None = None,
+        audio_features: Tensor | None = None,
+        image_mask: Tensor | None = None,
+        audio_mask: Tensor | None = None,
+    ) -> None:
+        super().__init__()
+        if image_features is None and audio_features is None:
+            raise ValueError("at least one image or audio feature tensor is required")
+        self.model = model
+        self.register_buffer(
+            "image_features",
+            None if image_features is None else image_features.detach(),
+            persistent=False,
+        )
+        self.register_buffer(
+            "audio_features",
+            None if audio_features is None else audio_features.detach(),
+            persistent=False,
+        )
+        self.register_buffer(
+            "image_mask",
+            None if image_mask is None else image_mask.detach(),
+            persistent=False,
+        )
+        self.register_buffer(
+            "audio_mask",
+            None if audio_mask is None else audio_mask.detach(),
+            persistent=False,
+        )
+
+    @property
+    def spec(self):
+        return self.model.backbone.spec
+
+    def forward(self, input_ids: Tensor) -> Tensor:
+        return self.model(
+            input_ids,
+            image_features=self.image_features,
+            audio_features=self.audio_features,
+            image_mask=self.image_mask,
+            audio_mask=self.audio_mask,
+        )
+
+
 class BrainMultimodalLM(nn.Module):
     """Shared Brain language backbone with frozen-encoder feature adapters.
 
@@ -87,6 +145,27 @@ class BrainMultimodalLM(nn.Module):
             if audio_feature_dim is not None else None
         )
         self._backbone_frozen = False
+
+    @property
+    def spec(self):
+        return self.backbone.spec
+
+    def condition_on_media(
+        self,
+        *,
+        image_features: Tensor | None = None,
+        audio_features: Tensor | None = None,
+        image_mask: Tensor | None = None,
+        audio_mask: Tensor | None = None,
+    ) -> MediaConditionedView:
+        """Create an inference wrapper accepted by the standard token generation API."""
+        return MediaConditionedView(
+            self,
+            image_features=image_features,
+            audio_features=audio_features,
+            image_mask=image_mask,
+            audio_mask=audio_mask,
+        )
 
     def freeze_backbone(self) -> None:
         for parameter in self.backbone.parameters():
@@ -155,3 +234,72 @@ class BrainMultimodalLM(nn.Module):
                 prefix_weights = torch.zeros_like(prefix_targets, dtype=loss_weights.dtype)
                 loss_weights = torch.cat((prefix_weights, loss_weights), dim=1)
         return self.backbone.forward_embeddings(embeddings, targets, loss_weights)
+
+
+
+def load_multimodal_adapter(
+    model: BrainMultimodalLM,
+    path,
+    *,
+    expected_base_sha256: str,
+) -> dict[str, str]:
+    """Load adapter-only weights after verifying their base-model and shape contract."""
+    from pathlib import Path
+
+    destination = Path(path)
+    if not destination.is_file():
+        raise FileNotFoundError(destination)
+    if len(expected_base_sha256) != 64 or any(
+        char not in "0123456789abcdef" for char in expected_base_sha256
+    ):
+        raise ValueError("expected_base_sha256 must be a lowercase SHA-256 hex digest")
+    with safe_open(str(destination), framework="pt", device="cpu") as handle:
+        metadata = dict(handle.metadata() or {})
+    if metadata.get("brainlab.adapter_format") != "brainlab-multimodal-adapter-v1":
+        raise ValueError("unsupported Brain multimodal adapter format")
+    if metadata.get("brainlab.base_model_sha256") != expected_base_sha256:
+        raise ValueError("adapter was trained for a different base-model checkpoint")
+    if metadata.get("brainlab.base_model_name") != model.backbone.spec.name:
+        raise ValueError("adapter base-model name differs from the loaded backbone")
+    configured = {
+        "vision": model.vision_adapter,
+        "audio": model.audio_adapter,
+    }
+    for modality, adapter in configured.items():
+        declared = int(metadata.get(f"brainlab.{modality}_feature_dim", "0"))
+        actual = adapter.feature_dim if adapter is not None else 0
+        if declared != actual:
+            raise ValueError(
+                f"{modality} feature dimension mismatch: adapter has {actual}, bundle declares {declared}"
+            )
+    media_tokens = int(metadata.get("brainlab.media_tokens", "0"))
+    configured_tokens = next(
+        (adapter.num_tokens for adapter in configured.values() if adapter is not None),
+        0,
+    )
+    if media_tokens != configured_tokens:
+        raise ValueError(
+            f"media token count mismatch: model has {configured_tokens}, bundle declares {media_tokens}"
+        )
+    tensors = load_file(str(destination), device="cpu")
+    expected = {
+        name
+        for name in model.state_dict()
+        if name.startswith(("vision_adapter.", "audio_adapter."))
+    }
+    if not expected or set(tensors) != expected:
+        missing = sorted(expected - set(tensors))
+        unexpected = sorted(set(tensors) - expected)
+        raise ValueError(f"adapter tensor mismatch: missing={missing[:5]} unexpected={unexpected[:5]}")
+    state = model.state_dict()
+    for name, tensor in tensors.items():
+        if tuple(tensor.shape) != tuple(state[name].shape):
+            raise ValueError(
+                f"adapter tensor {name} shape {tuple(tensor.shape)} != expected {tuple(state[name].shape)}"
+            )
+        if not tensor.is_floating_point() or not torch.isfinite(tensor).all():
+            raise ValueError(f"adapter tensor {name} must be finite floating-point data")
+    result = model.load_state_dict(tensors, strict=False)
+    if result.unexpected_keys:
+        raise ValueError(f"unexpected adapter keys: {result.unexpected_keys}")
+    return metadata
