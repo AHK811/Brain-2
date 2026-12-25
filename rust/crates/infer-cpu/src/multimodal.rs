@@ -134,22 +134,18 @@ mod tests {
     fn rejects_bad_media_width_and_nonfinite_values() {
         let spec = spec();
         let table = vec![0.0; 16];
-        assert!(
-            assemble_embeddings(
-                &spec,
-                &table,
-                &[InputSegment::ImageEmbeddings(&[1.0, 2.0, 3.0])]
-            )
-            .is_err()
-        );
-        assert!(
-            assemble_embeddings(
-                &spec,
-                &table,
-                &[InputSegment::AudioEmbeddings(&[1.0, f32::NAN, 3.0, 4.0])]
-            )
-            .is_err()
-        );
+        assert!(assemble_embeddings(
+            &spec,
+            &table,
+            &[InputSegment::ImageEmbeddings(&[1.0, 2.0, 3.0])]
+        )
+        .is_err());
+        assert!(assemble_embeddings(
+            &spec,
+            &table,
+            &[InputSegment::AudioEmbeddings(&[1.0, f32::NAN, 3.0, 4.0])]
+        )
+        .is_err());
     }
 
     #[test]
