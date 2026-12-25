@@ -47,7 +47,8 @@ def harness_row(backend_name: str, workload: Workload, golden_root: Path, tmp_pa
     arrays = load_inputs(golden_root, workload)
     context = context_for(workload, repo_root(), golden_root, golden_root / "raw", tmp_path, 5, 2, 1, 600, "")
     context["run_device"] = "cpu"
-    model, _ = model_for("cpu", repo_root(), golden_root)
+    model, model_path = model_for("cpu", repo_root(), golden_root)
+    context["model"] = model_path
     for backend in [*python_backends(), *native_backends()]:
         if backend.name != backend_name or workload.op not in backend.ops:
             continue

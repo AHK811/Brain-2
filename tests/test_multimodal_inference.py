@@ -38,6 +38,7 @@ def test_adapter_loader_checks_base_hash_and_restores_adapter_weights(smoke_spec
         media_tokens=3,
         adapter_heads=4,
     )
+    source.freeze_backbone()
     state = {
         name: tensor.detach().cpu().contiguous()
         for name, tensor in source.state_dict().items()
@@ -96,6 +97,7 @@ def test_adapter_loader_rejects_attention_head_mismatch(smoke_spec, tmp_path) ->
         media_tokens=3,
         adapter_heads=4,
     )
+    source.freeze_backbone()
     state = {
         name: tensor.detach().cpu().contiguous()
         for name, tensor in source.state_dict().items()
@@ -111,6 +113,7 @@ def test_adapter_loader_rejects_attention_head_mismatch(smoke_spec, tmp_path) ->
         "brainlab.audio_feature_dim": "0",
         "brainlab.vision_encoder": "fixture/siglip",
         "brainlab.audio_encoder": "",
+        "brainlab.backbone_frozen": "true",
     }
     path = tmp_path / "adapter.safetensors"
     save_file(state, str(path), metadata=metadata)
@@ -138,6 +141,7 @@ def test_adapter_loader_rejects_encoder_mismatch(smoke_spec, tmp_path) -> None:
         media_tokens=3,
         adapter_heads=4,
     )
+    source.freeze_backbone()
     state = {
         name: tensor.detach().cpu().contiguous()
         for name, tensor in source.state_dict().items()
@@ -153,6 +157,7 @@ def test_adapter_loader_rejects_encoder_mismatch(smoke_spec, tmp_path) -> None:
         "brainlab.audio_feature_dim": "0",
         "brainlab.vision_encoder": "fixture/siglip",
         "brainlab.audio_encoder": "",
+        "brainlab.backbone_frozen": "true",
     }
     path = tmp_path / "adapter.safetensors"
     save_file(state, str(path), metadata=metadata)

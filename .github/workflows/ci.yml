@@ -88,5 +88,14 @@ jobs:
         working-directory: rust
         run: cargo test --workspace --release
 
+      - name: Train a Rust tokenizer for cross-format parity
+        run: |
+          cargo run --manifest-path rust/Cargo.toml --release -p brainlab-tokenizer --bin train-bpe -- \
+            --corpus tests/golden/datapack_fixture/corpus \
+            --out "$RUNNER_TEMP/brainlab-rust-tokenizer" \
+            --vocab-size 512
+
       - name: pytest
+        env:
+          BRAINLAB_TOKENIZER_DIR: ${{ runner.temp }}/brainlab-rust-tokenizer
         run: pytest -q

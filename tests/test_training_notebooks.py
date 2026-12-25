@@ -17,16 +17,16 @@ from brainlab.train.checkpoint import CHECKPOINT_FORMAT, latest_checkpoint
 from brainlab.train.train import parse_args
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOKS = ("kaggle_train.ipynb", "colab_train.ipynb")
+NOTEBOOKS = ("kaggle_train.ipynb",) + (
+    ("colab_train.ipynb",) if (ROOT / "notebooks" / "colab_train.ipynb").is_file() else ()
+)
 
 
 @pytest.fixture(params=NOTEBOOKS)
 def notebook(request):
     path = ROOT / "notebooks" / request.param
     if not path.is_file():
-        if request.param == "colab_train.ipynb":
-            pytest.skip("Local-only ignored notebook is not present in this checkout")
-        pytest.fail(f"Missing tracked notebook: {path}")
+        pytest.fail(f"Notebook disappeared during test collection: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
