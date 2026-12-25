@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class SpeechOutput:
+    waveform: np.ndarray
+    sample_rate: int
+    language: str
+
+
+class KokoroSpeechOutput:
+    """Optional English TTS renderer; separate from Brain-2's learned Thinker."""
+
+    def __init__(self, *, lang_code: str = "a", voice: str = "af_bella", pipeline=None) -> None:
+        if lang_code not in {"a", "b"}:
+            raise ValueError("initial Kokoro integration supports American or British English only")
+        if not voice:
+            raise ValueError("voice must be non-empty")
+        if pipeline is None:
+            try:
+                from kokoro import KPipeline
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Kokoro voice output requires the optional dependency; "
+                    "install pip install -e .[voice]"
+                ) from exc
+            pipeline = KPipeline(lang_code=lang_code)
+        self.pipeline = pipeline
+        self.lang_code = lang_code
+        self.voice = voice
+
+    def synthesize(self, text: str, *, speed: float = 1.0) -> SpeechOutput:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("TTS text must be non-empty")
+        if not np.isfinite(speed) or speed <= 0:
+            raise ValueError("speed must be finite and positive")
+        chunks = []
+        for _, _, audio in self.pipeline(
+            text,
+            voice=self.voice,
+            speed=float(speed),
+            split_pattern=r"\n+",
+        ):
+            chunk = np.asarray(audio, dtype=np.float32).reshape(-1)
+            if chunk.size and np.isfinite(chunk).all():
+                chunks.append(chunk)
+        if not chunks:
+            raise RuntimeError("Kokoro did not produce any audio chunks")
+        return SpeechOutput(
+            waveform=np.concatenate(chunks),
+            sample_rate=24000,
+            language="en",
+        )
+
+    @staticmethod
+    def write_wav(output: SpeechOutput, path: Path) -> Path:
+        try:
+            import soundfile as sf
+        except ImportError as exc:
+            raise RuntimeError(
+                "writing WAV files requires soundfile; install pip install -e .[voice]"
+            ) from exc
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(destination), output.waveform, output.sample_rate)
+        return destination

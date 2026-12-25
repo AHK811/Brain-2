@@ -138,11 +138,11 @@ def test_think_generation_forces_a_bounded_thought_to_close() -> None:
         tokenizer=TinyTokenizer(),
         reasoning_mode="think",
     )
-    assert produced[0] == TinyTokenizer.special_tokens["thought_start"] if False else True
-    assert TinyTokenizer.special_id(TinyTokenizer(), "<|thought_start|>") in produced
+    tokenizer = TinyTokenizer()
+    assert produced[0] == tokenizer.special_id("<|thought_start|>")
     assert stats["thought_tokens"] == 128
-    assert stats["answer_tokens"] <= 512
-    assert produced.count(TinyTokenizer.special_id(TinyTokenizer(), "<|thought_end|>")) == 1
+    assert stats["answer_tokens"] == 21
+    assert produced.count(tokenizer.special_id("<|thought_end|>")) == 1
 
 
 @pytest.mark.skipif(torch.cuda.is_available(), reason="this host has a GPU, so the guard cannot fire")
