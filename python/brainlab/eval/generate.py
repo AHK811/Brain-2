@@ -17,6 +17,7 @@ from brainlab.export.to_safetensors import load_model
 from brainlab.spec.config import load_model_spec
 from brainlab.tok.reference import Tokenizer
 from brainlab.util import configure_stdout
+from brainlab.model.reasoning import ReasoningMode, reasoning_mode_instruction, resolve_reasoning_budget
 
 
 def keep_top_k(logits: torch.Tensor, k: int) -> torch.Tensor:
@@ -97,6 +98,8 @@ def generate(
     constraint: RegexConstraint | None = None,
     tools: ToolRunner | None = None,
     reason_by_default: bool = False,
+    reasoning_mode: str | ReasoningMode = ReasoningMode.FAST,
+    difficulty_score: float | None = None,
 ) -> tuple[list[int], dict[str, Any]]:
     """Return continuation IDs including tool frames; generated counts only model tokens.
 
@@ -105,8 +108,12 @@ def generate(
     """
     if max_new < 0 or not math.isfinite(temperature) or temperature < 0 or top_k < 0 or not 0 < top_p <= 1:
         raise GenerationError("invalid generation budget or sampling parameters")
-    if (constraint is not None or tools is not None or reason_by_default) and tokenizer is None:
-        raise GenerationError("constraints, tools and reasoning format require a tokenizer")
+    try:
+        budget = resolve_reasoning_budget(reasoning_mode, difficulty_score=difficulty_score)
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+    if (constraint is not None or tools is not None or reason_by_default or budget.mode is not ReasoningMode.FAST) and tokenizer is None:
+        raise GenerationError("constraints, tools and reasoning modes require a tokenizer")
     context_ids = list(prompt_ids)
     if not context_ids:
         raise GenerationError("prompt tokenized to nothing")
@@ -115,6 +122,9 @@ def generate(
             raise GenerationError("eos_id does not match tokenizer")
         if any(not 0 <= token < tokenizer.vocab_size for token in context_ids):
             raise GenerationError("prompt contains undecodable token ids")
+    if budget.mode is not ReasoningMode.FAST:
+        context_ids = tokenizer.encode(reasoning_mode_instruction(budget.mode), allow_special=False) + context_ids
+        max_new = min(max_new, budget.max_thought_tokens + budget.max_answer_tokens)
     grammar = constraint.fresh() if constraint is not None else None
     runner = tools.fresh() if tools is not None else None
     controls = {}
@@ -125,7 +135,12 @@ def generate(
     produced: list[int] = []
     thought_end: int | None = None
     in_thought = False
-    if reason_by_default:
+    use_thought = reason_by_default or budget.mode in {ReasoningMode.THINK, ReasoningMode.DEEP}
+    thought_limit = max_new if reason_by_default and budget.mode is ReasoningMode.FAST else budget.max_thought_tokens
+    answer_limit = max_new if reason_by_default and budget.mode is ReasoningMode.FAST else budget.max_answer_tokens
+    thought_tokens = 0
+    answer_tokens = 0
+    if use_thought:
         thought = control_id(tokenizer, "<|thought_start|>")
         thought_end = control_id(tokenizer, "<|thought_end|>")
         context_ids.append(thought)
@@ -145,6 +160,9 @@ def generate(
     call_grammar: RegexConstraint | None = None
     finish_reason = "length"
     for step in range(max_new):
+        if not in_thought and answer_tokens >= answer_limit:
+            finish_reason = "answer_budget"
+            break
         if len(context_ids) >= limit:
             finish_reason = "context"
             break
@@ -181,8 +199,10 @@ def generate(
                     allowed[:, controls["call_end"]] = True
             else:
                 if in_thought and thought_end is not None:
+                    if thought_tokens >= thought_limit:
+                        allowed.fill_(False)
                     allowed[:, thought_end] = True
-                if grammar is None or grammar.complete:
+                elif grammar is None or grammar.complete:
                     if 0 <= eos_id < logits.shape[-1]:
                         allowed[:, eos_id] = True
                 if runner is not None and runner.calls < runner.max_calls and step + 3 < max_new:
@@ -195,7 +215,12 @@ def generate(
         context_ids.append(next_id)
         produced.append(next_id)
         closes_thought = in_thought and next_id == thought_end
-        in_thought = in_thought and not closes_thought
+        if closes_thought:
+            in_thought = False
+        elif in_thought:
+            thought_tokens += 1
+        else:
+            answer_tokens += 1
         if runner is not None and call_grammar is None and next_id == controls["call_start"]:
             call_grammar = runner.grammar.fresh()
         elif runner is not None and call_grammar is not None and next_id == controls["call_end"]:
@@ -231,6 +256,9 @@ def generate(
         "constraint_complete": grammar.complete if grammar is not None else None,
         "tool_calls": runner.calls if runner is not None else 0,
         "used_kv_cache": cached_forward is not None,
+        "reasoning_mode": budget.mode.value,
+        "thought_tokens": thought_tokens,
+        "answer_tokens": answer_tokens,
     }
     return produced, stats
 
@@ -248,6 +276,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--reasoning-mode", choices=("fast", "think", "deep", "auto"), default="fast")
+    parser.add_argument("--difficulty-score", type=float, default=None)
     args = parser.parse_args(argv)
 
     configure_stdout()
@@ -280,6 +310,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.seed,
         device,
         torch.float32,
+        reasoning_mode=args.reasoning_mode,
+        difficulty_score=args.difficulty_score,
     )
     if spec.vocab_size > tokenizer.vocab_size:
         print(

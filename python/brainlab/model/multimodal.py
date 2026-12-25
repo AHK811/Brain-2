@@ -13,21 +13,18 @@ class ModalityResampler(nn.Module):
         d_model: int,
         num_tokens: int = 64,
         num_heads: int = 8,
-        modality_id: int = 0,
     ) -> None:
         super().__init__()
         if min(feature_dim, d_model, num_tokens, num_heads) < 1:
             raise ValueError("feature_dim, d_model, num_tokens and num_heads must be positive")
         if d_model % num_heads:
             raise ValueError("d_model must be divisible by num_heads")
-        if modality_id < 0:
-            raise ValueError("modality_id must be non-negative")
         self.feature_dim = feature_dim
         self.d_model = d_model
         self.num_tokens = num_tokens
         self.input_projection = nn.Linear(feature_dim, d_model, bias=False)
         self.latents = nn.Parameter(torch.empty(1, num_tokens, d_model))
-        self.modality_embedding = nn.Parameter(torch.zeros(1, 1, d_model))
+        self.modality_embedding = nn.Parameter(torch.empty(1, 1, d_model))
         self.cross_attention = nn.MultiheadAttention(d_model, num_heads, batch_first=True)
         self.norm_attention = nn.LayerNorm(d_model)
         self.feed_forward = nn.Sequential(
@@ -37,6 +34,7 @@ class ModalityResampler(nn.Module):
         )
         self.norm_output = nn.LayerNorm(d_model)
         nn.init.normal_(self.latents, mean=0.0, std=0.02)
+        nn.init.normal_(self.modality_embedding, mean=0.0, std=0.02)
 
     def forward(self, features: Tensor, feature_mask: Tensor | None = None) -> Tensor:
         if features.ndim != 3 or features.shape[-1] != self.feature_dim:
@@ -81,11 +79,11 @@ class BrainMultimodalLM(nn.Module):
         self.backbone = backbone
         d_model = backbone.spec.d_model
         self.vision_adapter = (
-            ModalityResampler(vision_feature_dim, d_model, media_tokens, adapter_heads, modality_id=1)
+            ModalityResampler(vision_feature_dim, d_model, media_tokens, adapter_heads)
             if vision_feature_dim is not None else None
         )
         self.audio_adapter = (
-            ModalityResampler(audio_feature_dim, d_model, media_tokens, adapter_heads, modality_id=2)
+            ModalityResampler(audio_feature_dim, d_model, media_tokens, adapter_heads)
             if audio_feature_dim is not None else None
         )
         self._backbone_frozen = False
