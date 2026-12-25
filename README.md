@@ -1,12 +1,12 @@
 <!--
-  Brain-1 | Repository README
-  Repository: https://github.com/AHK811/Brain-1
+  Brain-2 | Repository README
+  Repository: https://github.com/AHK811/Brain-LAB-
   Keep architecture values synchronized with spec/model_config.toml.
 -->
 
 <div align="center">
 
-# Brain-1
+# Brain-2
 
 ### A small language model. A serious model-engineering experiment.
 
@@ -26,7 +26,7 @@
 
 ## Overview
 
-**Brain-1** is an experimental language-model and systems-engineering project built around a 104,882,688-parameter decoder-only Transformer with grouped-query attention and sparse top-2 expert routing.
+**Brain-2** is an experimental 637,699,072-parameter decoder-only Transformer with grouped-query attention and sparse top-2 mixture-of-experts routing. Its current configuration activates approximately 241.3M parameters per token. The model is a research candidate, not a validated frontier assistant or a completed multimodal release.
 
 The project has two connected goals:
 
@@ -39,13 +39,14 @@ This is a research codebase, not a hosted AI service or a claim of production-gr
 
 | Component | Current design |
 |---|---|
-| Model | `Brain 1` |
+| Model | `Brain-2` |
 | Architecture | Decoder-only causal Transformer |
-| Parameters | **105 M** |
-| Width | 512 |
-| Transformer blocks | 8 |
-| Attention | 8 query / 2 KV heads, head_dim 64 (GQA) |
-| MLP | SwiGLU, hidden width 1,344 |
+| Total parameters | **637.7 M** |
+| Active parameters per token | **241.3 M** |
+| Width | 1,024 |
+| Transformer blocks | 16 |
+| Attention | 16 query / 4 KV heads, head_dim 64 (GQA) |
+| MoE | 8 experts, top-2 routing; SwiGLU hidden width 1,344 per expert |
 | Vocabulary | 32,768 tokens (byte-level BPE) |
 | Context length | 4,096 tokens |
 | Normalization | Pre-norm RMSNorm, ε = 1e-6 |
@@ -63,11 +64,11 @@ The configuration file is the source of truth. The table above is a human-readab
                              │
                              ▼
                 Untied Token Embeddings
-                      [32,768 × 512]
+                      [32,768 × 1,024]
                              │
                              ▼
                  ┌───────────────────────┐
-                 │  Transformer Block ×8│
+                 │ Transformer Block ×16│
                  │                       │
                  │  RMSNorm              │
                  │      │                │
@@ -76,7 +77,7 @@ The configuration file is the source of truth. The table above is a human-readab
                  │  Split-half RoPE      │
                  │      │                │
                  │  GQA Attention        │
-                 │  8 query / 2 KV heads │
+                 │ 16 query / 4 KV heads │
                  │      │                │
                  │  Attention Projection │
                  │      │                │
@@ -85,7 +86,7 @@ The configuration file is the source of truth. The table above is a human-readab
                  │  RMSNorm              │
                  │      │                │
                  │  Sparse MoE           │
-                 │  4 experts / top-2    │
+                 │ 8 experts / top-2     │
                  │      │                │
                  │  Residual Connection  │
                  └───────────┬───────────┘
@@ -95,7 +96,7 @@ The configuration file is the source of truth. The table above is a human-readab
                              │
                              ▼
                     Untied LM Head
-                    [512 × 32,768]
+                    [1,024 × 32,768]
                              │
                              ▼
                        Next-token logits
@@ -110,7 +111,7 @@ The configuration file is the source of truth. The table above is a human-readab
 - **Untied embeddings** keep the token input table and output projection weights separate.
 - **A single model specification** defines tensor shapes, architecture values, and interoperability contracts.
 
-The current specification uses grouped-query attention (8 query heads and 2 KV heads) and a 4-expert sparse MoE feed-forward block with top-2 routing. These are features of the canonical model, not future experiments.
+The active specification uses grouped-query attention (16 query heads and 4 KV heads) and an 8-expert sparse MoE feed-forward block with top-2 routing. The total parameter count includes all experts; active parameters per token do not describe the model's full weight-storage or training-memory footprint.
 
 ## What is implemented
 
@@ -129,10 +130,58 @@ The current specification uses grouped-query attention (8 query heads and 2 KV h
 
 **Important distinction:** Rust contains a full CPU inference path and a separate Candle tensor runtime. The latter can execute the model on CUDA when compiled with the optional feature; its first version is FP32, does not yet retain a device-side KV cache, and still needs real GPU validation. The pre-existing CUDA/Triton/Mojo folders remain operator-kernel experiments, not complete training stacks.
 
+## Multimodal development (experimental)
+
+The repository now includes a staged multimodal path. It is **feature-alignment code, not evidence of trained visual, speech, or voice capabilities**.
+
+| Modality | Current component | Current limitation |
+|---|---|---|
+| Text | Brain-2 tokenizer, PyTorch Transformer and Rust inference | Base-model quality remains unverified without a completed real-data run |
+| Vision input | Frozen SigLIP 2 encoder plus trainable resampler/projector | Encoder features are precomputed; no Brain-2 vision adapter is shipped |
+| Speech input | Frozen Whisper Tiny encoder plus trainable resampler/projector | Input is mono 16 kHz audio; Urdu quality is not established |
+| Voice output | Optional Kokoro TTS renderer | Separate English TTS backend, not a Brain-native Talker |
+| Reasoning control | `fast`, `think`, `deep`, and externally scored `auto` budgets | Budget control is implemented; reasoning quality still requires post-training and evaluation |
+
+Install optional dependencies:
+
+```bash
+python -m pip install -e ".[encoders,dev]"   # SigLIP 2, Whisper, image/audio preprocessing
+python -m pip install -e ".[voice]"          # Kokoro speech rendering
+```
+
+A source manifest is JSONL: the first line is `{"format":"brainlab-multimodal-source","version":1}`; each following record contains `id`, `split`, `input_ids`, `targets`, `source` provenance, and `image_path`, `audio_path`, or both. See [the multimodal data contract](docs/multimodal_data_format.md).
+
+```bash
+brainlab-encode-multimodal \
+  --source-root data/raw \
+  --source-manifest data/raw/source.jsonl \
+  --out data/features \
+  --device cuda
+
+brainlab-train-multimodal \
+  --base-model dist/brain2/model.safetensors \
+  --data-root data/features \
+  --out runs/brain2-vision \
+  --steps 500 \
+  --batch-size 1 \
+  --media-tokens 64 \
+  --device cuda --amp
+
+brainlab-generate --model dist/brain2/model.safetensors \
+  --tokenizer-dir data/tokenizer \
+  --reasoning-mode think --max-new 160 \
+  --prompt "Explain this error."
+
+brainlab-tts --text "Brain two is ready." --out speech.wav
+```
+
+The encoder/preprocessor and adapter-training commands preserve feature hashes and base-checkpoint provenance. The adapter trainer requires both train and validation splits and writes adapter-only checkpoints; it does not modify the base language-model weights. Its first version does not yet save optimizer/RNG state for interrupted-run resume. The media-conditioned Python generation wrapper currently recomputes the full multimodal prefix each decoding step; the text-only model has the optimized KV-cache path.
+
 ## Repository structure
 
 ```text
-Brain-1/
+Brain-LAB/
+
 │
 ├── spec/                       # Canonical model, weights, tokenizer and datapack contracts
 │   ├── model_config.toml
@@ -176,8 +225,8 @@ Brain-1/
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/AHK811/Brain-1.git
-cd Brain-1
+git clone https://github.com/AHK811/Brain-LAB-.git
+cd Brain-LAB-
 ```
 
 ### 2. Create a Python environment
@@ -267,13 +316,13 @@ just wsl-resume     # kill a run mid-flight, resume it, and require the loss cur
 
 ## Training configuration
 
-The checked-in configuration describes the current experiment recipe:
+The checked-in configuration describes the current Brain-2 experiment recipe:
 
 | Setting | Configured value |
 |---|---:|
 | Sequence length | 1,024 |
-| Micro-batch size | 8 sequences |
-| Gradient accumulation | 4 steps |
+| Micro-batch size | 1 sequence |
+| Gradient accumulation | 32 steps |
 | Tokens per optimizer step | 32,768 |
 | Total training steps | 8,000 |
 | Configured token budget | 262,144,000 tokens |
