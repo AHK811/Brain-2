@@ -13,6 +13,7 @@ from brainlab.train.multimodal import (
     evaluate,
     multimodal_train_step,
     parse_args,
+    prepare_output_directory,
 )
 
 
@@ -100,3 +101,23 @@ def test_validation_rejects_batches_without_labelled_tokens(smoke_spec) -> None:
 
     with pytest.raises(RuntimeError, match="no labelled tokens"):
         evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)
+
+
+
+def test_training_output_directory_refuses_overwrite(tmp_path) -> None:
+    destination = tmp_path / "new-run"
+    assert prepare_output_directory(destination) == destination
+    assert destination.is_dir()
+    marker = destination / "train_log.jsonl"
+    marker.write_text("existing run", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="resume is not implemented"):
+        prepare_output_directory(destination)
+    assert marker.read_text(encoding="utf-8") == "existing run"
+
+
+def test_training_output_path_rejects_existing_file(tmp_path) -> None:
+    destination = tmp_path / "not-a-directory"
+    destination.write_text("preserve", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="not a directory"):
+        prepare_output_directory(destination)
+    assert destination.read_text(encoding="utf-8") == "preserve"

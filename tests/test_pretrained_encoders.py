@@ -69,6 +69,8 @@ def test_frozen_whisper_encoder_requires_16khz_and_returns_temporal_tokens() -> 
         encoder(torch.zeros(2, 16000), sampling_rate=48000)
     with pytest.raises(ValueError, match="mono and finite"):
         encoder([np.asarray([0.0, np.nan], dtype=np.float32)])
+    with pytest.raises(ValueError, match="30-second encoder window"):
+        encoder(torch.zeros(1, 30 * 16000 + 1), sampling_rate=16000)
 
 
 def test_kokoro_backend_concatenates_output_chunks() -> None:

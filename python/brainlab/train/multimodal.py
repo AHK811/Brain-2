@@ -122,6 +122,21 @@ def multimodal_train_step(
     return MultimodalStepResult(float(loss.detach()), float(grad_norm), False)
 
 
+def prepare_output_directory(path: Path) -> Path:
+    """Create a fresh run directory; resume/overwrite is deliberately unsupported."""
+    destination = Path(path)
+    if destination.exists():
+        if not destination.is_dir():
+            raise FileExistsError(f"run output path is not a directory: {destination}")
+        if any(destination.iterdir()):
+            raise FileExistsError(
+                f"run output directory is not empty: {destination}; "
+                "choose a new directory because adapter-training resume is not implemented"
+            )
+    destination.mkdir(parents=True, exist_ok=True)
+    return destination
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
@@ -341,6 +356,7 @@ def train(argv: Sequence[str] | None = None) -> int:
             if audio_dim is not None and record.get("audio_features", {}).get("feature_dim") != audio_dim:
                 raise SystemExit(f"{split_name} audio feature dimension differs at record {index}")
 
+    prepare_output_directory(args.out)
     backbone = load_model(args.base_model, device=str(device), dtype=torch.float32, spec=spec)
     model = BrainMultimodalLM(
         backbone,
@@ -400,7 +416,6 @@ def train(argv: Sequence[str] | None = None) -> int:
         raise SystemExit("manifest path escapes data-root")
     base_sha = _sha256(args.base_model)
     data_sha = _sha256(manifest_path)
-    args.out.mkdir(parents=True, exist_ok=True)
     log_path = args.out / "train_log.jsonl"
 
     print(json.dumps({
@@ -427,7 +442,7 @@ def train(argv: Sequence[str] | None = None) -> int:
     best_val_loss = float("inf")
     last_val: dict[str, float] | None = None
 
-    with log_path.open("a", encoding="utf-8") as log:
+    with log_path.open("x", encoding="utf-8") as log:
         while successful_steps < args.steps:
             try:
                 raw_batch = next(iterator)

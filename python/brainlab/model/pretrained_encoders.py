@@ -124,9 +124,15 @@ class FrozenWhisperEncoder(_FrozenEncoder):
             audio = [np.asarray(row, dtype=np.float32) for row in waveforms]
         if not audio:
             raise ValueError("at least one audio waveform is required")
+        max_samples = sampling_rate * 30
         for index, waveform in enumerate(audio):
             if waveform.ndim != 1 or waveform.size == 0 or not np.isfinite(waveform).all():
                 raise ValueError(f"waveform {index} must be nonempty, mono and finite")
+            if waveform.size > max_samples:
+                raise ValueError(
+                    f"waveform {index} is longer than Whisper's 30-second encoder window; "
+                    "split it into clips of at most 30 seconds before encoding"
+                )
         encoded = self.processor(audio=audio, sampling_rate=sampling_rate, return_tensors="pt")
         if "input_features" not in encoded:
             raise ValueError("Whisper processor did not return input_features")
