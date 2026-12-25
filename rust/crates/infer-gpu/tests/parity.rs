@@ -1,6 +1,7 @@
 use anyhow::Result;
 use brainlab_infer::golden::GoldenSet;
 use brainlab_infer::model::{Engine, Weights};
+use brainlab_infer::multimodal::InputSegment;
 use brainlab_infer_gpu::AcceleratorEngine;
 use candle_core::Device;
 use std::path::PathBuf;
@@ -39,6 +40,15 @@ fn candle_cpu_forward_matches_rust_reference_for_one_token() -> Result<()> {
 
     let accelerator = AcceleratorEngine::from_weights(&weights, Device::Cpu)?;
     let actual = accelerator.forward_last(&[ids])?;
+    let multimodal_actual =
+        accelerator.forward_multimodal_last(&[InputSegment::TextTokens(&[ids])])?;
+    assert_eq!(multimodal_actual.len(), actual.len());
+    for (got, expected) in multimodal_actual.iter().zip(&actual) {
+        assert!(
+            (got - expected).abs() <= 1e-5 + 1e-5 * expected.abs(),
+            "Candle multimodal text path differs from ordinary token path"
+        );
+    }
 
     let mut worst = 0.0f32;
     for ((got, cpu), expected) in actual.iter().zip(&reference_logits).zip(expected) {

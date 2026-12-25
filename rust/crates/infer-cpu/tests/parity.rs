@@ -3,6 +3,7 @@ use brainlab_infer::golden::{max_abs_error, rel_l2_error, Array, GoldenSet, Work
 use brainlab_infer::kernels::{rmsnorm, rmsnorm_par, softmax_rows, sumsq};
 use brainlab_infer::matmul::{linear, linear_tiled, matmul, transpose};
 use brainlab_infer::model::{Engine, Weights};
+use brainlab_infer::multimodal::InputSegment;
 use brainlab_infer::rope::RopeTable;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -202,6 +203,17 @@ fn forward_matches_golden_when_model_present() {
             let mut engine = Engine::new(&weights).unwrap();
             let mut logits = vec![0.0f32; seq * vocab];
             engine.forward(context, &mut logits).unwrap();
+            if row == 0 {
+                let mut multimodal = Engine::new(&weights).unwrap();
+                let mut multimodal_logits = vec![0.0f32; seq * vocab];
+                multimodal
+                    .forward_multimodal(
+                        &[InputSegment::TextTokens(context)],
+                        &mut multimodal_logits,
+                    )
+                    .unwrap();
+                assert_within(record, &multimodal_logits, &logits);
+            }
             got.extend_from_slice(&logits);
         }
         assert_within(record, &got, &expected.data);

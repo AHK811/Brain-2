@@ -17,11 +17,15 @@ pub fn assemble_embeddings(
 ) -> Result<Vec<f32>> {
     let width = spec.d_model;
     ensure!(width > 0, "d_model must be positive");
+    let expected_table_len = spec
+        .vocab_size
+        .checked_mul(width)
+        .ok_or_else(|| anyhow::anyhow!("token embedding table shape overflows usize"))?;
     ensure!(
-        token_embeddings.len() == spec.vocab_size * width,
+        token_embeddings.len() == expected_table_len,
         "token embedding table has {} floats; expected {}",
         token_embeddings.len(),
-        spec.vocab_size * width
+        expected_table_len
     );
     ensure!(
         !segments.is_empty(),
@@ -35,6 +39,11 @@ pub fn assemble_embeddings(
             InputSegment::TextTokens(ids) => {
                 ensure!(!ids.is_empty(), "text segment cannot be empty");
                 for &raw_id in *ids {
+                    ensure!(
+                        sequence < spec.context_len,
+                        "multimodal sequence exceeds context_len {}",
+                        spec.context_len
+                    );
                     let id = raw_id as usize;
                     ensure!(
                         id < spec.vocab_size,
@@ -60,7 +69,18 @@ pub fn assemble_embeddings(
                     values.iter().all(|value| value.is_finite()),
                     "media embeddings must contain only finite values"
                 );
-                sequence += values.len() / width;
+                ensure!(
+                    sequence <= spec.context_len,
+                    "multimodal sequence exceeds context_len {}",
+                    spec.context_len
+                );
+                let media_tokens = values.len() / width;
+                ensure!(
+                    media_tokens <= spec.context_len - sequence,
+                    "multimodal sequence exceeds context_len {}",
+                    spec.context_len
+                );
+                sequence += media_tokens;
                 output.extend_from_slice(values);
             }
         }

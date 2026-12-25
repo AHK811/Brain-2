@@ -311,10 +311,13 @@ impl AcceleratorEngine {
             "embedding sequence length {sequence} outside 1..{}",
             self.spec.context_len
         );
+        let expected_values = sequence
+            .checked_mul(self.spec.d_model)
+            .context("projected embedding shape overflows usize")?;
         ensure!(
-            embeddings.len() == sequence * self.spec.d_model,
+            embeddings.len() == expected_values,
             "projected embeddings need {} floats",
-            sequence * self.spec.d_model
+            expected_values
         );
         ensure!(
             embeddings.iter().all(|value| value.is_finite()),
@@ -406,6 +409,12 @@ impl AcceleratorEngine {
                 InputSegment::TextTokens(ids) => {
                     ensure!(!ids.is_empty(), "text segment cannot be empty");
                     ensure!(
+                        sequence <= self.spec.context_len
+                            && ids.len() <= self.spec.context_len - sequence,
+                        "multimodal sequence exceeds context_len {}",
+                        self.spec.context_len
+                    );
+                    ensure!(
                         ids.iter().all(|id| (*id as usize) < self.spec.vocab_size),
                         "text segment contains a token outside vocabulary size {}",
                         self.spec.vocab_size
@@ -430,6 +439,12 @@ impl AcceleratorEngine {
                         "media embeddings must be finite"
                     );
                     let rows = values.len() / width;
+                    ensure!(
+                        sequence <= self.spec.context_len
+                            && rows <= self.spec.context_len - sequence,
+                        "multimodal sequence exceeds context_len {}",
+                        self.spec.context_len
+                    );
                     pieces.push(Tensor::from_vec(
                         values.to_vec(),
                         (rows, width),
