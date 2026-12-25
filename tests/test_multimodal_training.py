@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import math
+
+import pytest
 import torch
 
 from brainlab.model.gpt import TransformerLM
 from brainlab.model.multimodal import BrainMultimodalLM
-from brainlab.train.multimodal import MultimodalBatch, build_adapter_optimizer, multimodal_train_step, parse_args
+from brainlab.train.multimodal import (
+    MultimodalBatch,
+    build_adapter_optimizer,
+    evaluate,
+    multimodal_train_step,
+    parse_args,
+)
 
 
 def test_adapter_train_step_updates_only_adapters(smoke_spec) -> None:
@@ -29,7 +38,7 @@ def test_adapter_train_step_updates_only_adapters(smoke_spec) -> None:
     assert all(parameter.grad is None for parameter in model.backbone.parameters())
 
 
-def test_training_cli_parses_required_artifacts_and_budget() -> None:
+def test_training_cli_exposes_validation_and_schedule_controls() -> None:
     args = parse_args([
         "--base-model", "base.safetensors",
         "--data-root", "dataset",
@@ -39,4 +48,55 @@ def test_training_cli_parses_required_artifacts_and_budget() -> None:
     ])
     assert args.steps == 10
     assert args.batch_size == 1
+    assert args.eval_every == 100
+    assert args.warmup_steps == 50
     assert args.device == "cpu"
+
+
+def test_validation_reports_weighted_loss_and_restores_train_mode(smoke_spec) -> None:
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    raw = {
+        "input_ids": torch.randint(0, smoke_spec.vocab_size, (2, 5)),
+        "targets": torch.randint(0, smoke_spec.vocab_size, (2, 5)),
+        "loss_weights": torch.ones(2, 5),
+        "image_features": torch.randn(2, 7, 12),
+        "image_mask": torch.ones(2, 7, dtype=torch.bool),
+    }
+
+    class OneBatch:
+        def __iter__(self):
+            yield raw
+
+    result = evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)
+    assert math.isfinite(result["val_loss"])
+    assert result["val_tokens"] == 10.0
+    assert result["val_batches"] == 1.0
+    assert model.training
+
+
+def test_validation_rejects_batches_without_labelled_tokens(smoke_spec) -> None:
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    raw = {
+        "input_ids": torch.ones((1, 3), dtype=torch.long),
+        "targets": torch.full((1, 3), -1, dtype=torch.long),
+        "loss_weights": torch.zeros((1, 3)),
+        "image_features": torch.randn(1, 4, 12),
+        "image_mask": torch.ones(1, 4, dtype=torch.bool),
+    }
+
+    class OneBatch:
+        def __iter__(self):
+            yield raw
+
+    with pytest.raises(RuntimeError, match="no labelled tokens"):
+        evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)

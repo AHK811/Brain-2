@@ -55,6 +55,7 @@ class MultimodalFeatureDataset(Dataset):
         if not lines:
             raise ValueError("multimodal manifest is empty")
         header = json.loads(lines[0])
+        self.header = header
         if (
             not isinstance(header, dict)
             or header.get("format") != MANIFEST_FORMAT
