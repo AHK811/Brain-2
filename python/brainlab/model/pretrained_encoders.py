@@ -66,11 +66,16 @@ class FrozenSigLIP2Encoder(_FrozenEncoder):
             raise ValueError("at least one image is required")
         encoded = self.processor(images=items, return_tensors="pt")
         inputs = {}
-        for key in ("pixel_values", "pixel_attention_mask"):
+        for key in ("pixel_values", "pixel_attention_mask", "spatial_shapes"):
             if key in encoded:
                 inputs[key] = encoded[key].to(self.device)
-        if "pixel_values" not in inputs:
-            raise ValueError("SigLIP2 processor did not return pixel_values")
+        missing = {"pixel_values", "spatial_shapes"} - set(inputs)
+        if missing:
+            raise ValueError(
+                f"SigLIP2 processor is missing required inputs: {sorted(missing)}"
+            )
+        if inputs["spatial_shapes"].shape != (len(items), 2):
+            raise ValueError("SigLIP2 spatial_shapes must have shape B,2")
         output = self.model.vision_model(**inputs).last_hidden_state
         if output.ndim != 3 or output.shape[0] != len(items) or output.shape[-1] != self.output_dim:
             raise RuntimeError(f"SigLIP2 returned invalid visual feature shape {tuple(output.shape)}")

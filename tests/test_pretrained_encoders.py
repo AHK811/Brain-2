@@ -14,7 +14,12 @@ from brainlab.model.tts import KokoroSpeechOutput
 class FakeProcessor:
     def __call__(self, **kwargs):
         if "images" in kwargs:
-            return {"pixel_values": torch.ones(len(kwargs["images"]), 3, 8, 8)}
+            batch = len(kwargs["images"])
+            return {
+                "pixel_values": torch.ones(batch, 3, 8, 8),
+                "pixel_attention_mask": torch.ones(batch, 8, 8, dtype=torch.bool),
+                "spatial_shapes": torch.full((batch, 2), 8, dtype=torch.long),
+            }
         assert kwargs["sampling_rate"] == 16000
         return {"input_features": torch.ones(len(kwargs["audio"]), 80, 3000)}
 
@@ -25,7 +30,10 @@ class FakeVisionTower(nn.Module):
         self.weight = nn.Parameter(torch.ones(1))
         self.config = SimpleNamespace(hidden_size=4)
 
-    def forward(self, pixel_values, **kwargs):
+    def forward(self, pixel_values, pixel_attention_mask, spatial_shapes):
+        assert pixel_attention_mask.shape == (pixel_values.shape[0], 8, 8)
+        assert spatial_shapes.shape == (pixel_values.shape[0], 2)
+        assert spatial_shapes.dtype == torch.long
         return SimpleNamespace(last_hidden_state=torch.ones(pixel_values.shape[0], 7, 4))
 
 
@@ -91,3 +99,17 @@ def test_kokoro_backend_rejects_empty_text_and_unvalidated_language() -> None:
     backend = KokoroSpeechOutput(pipeline=lambda *args, **kwargs: [])
     with pytest.raises(ValueError, match="non-empty"):
         backend.synthesize("  ")
+
+
+def test_frozen_siglip_requires_spatial_shapes_from_processor() -> None:
+    class MissingSpatialProcessor:
+        def __call__(self, **kwargs):
+            return {"pixel_values": torch.ones(len(kwargs["images"]), 3, 8, 8)}
+
+    encoder = FrozenSigLIP2Encoder(
+        model=FakeSigLIP(),
+        processor=MissingSpatialProcessor(),
+        device="cpu",
+    )
+    with pytest.raises(ValueError, match="spatial_shapes"):
+        encoder([object()])
