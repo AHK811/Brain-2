@@ -1,5 +1,6 @@
 use anyhow::{bail, ensure, Context, Result};
 use brainlab_infer::model::{route_topk, ModelSpec, Weights};
+use brainlab_infer::multimodal::{assemble_embeddings, InputSegment};
 use candle_core::{DType, Device, Tensor};
 use candle_nn::ops::softmax;
 use serde::Deserialize;
@@ -293,11 +294,46 @@ impl AcceleratorEngine {
             "input contains a token outside vocabulary size {}",
             self.spec.vocab_size
         );
-
         let sequence = ids.len();
         let token_ids = Tensor::new(ids, &self.device)?;
-        let mut hidden = self.tensor("token_emb.weight")?.embedding(&token_ids)?;
+        let hidden = self.tensor("token_emb.weight")?.embedding(&token_ids)?;
+        self.forward_hidden(hidden, sequence, last_only)
+    }
 
+    fn forward_projected_inner(
+        &self,
+        embeddings: &[f32],
+        sequence: usize,
+        last_only: bool,
+    ) -> Result<Vec<Vec<f32>>> {
+        ensure!(
+            sequence > 0 && sequence <= self.spec.context_len,
+            "embedding sequence length {sequence} outside 1..{}",
+            self.spec.context_len
+        );
+        ensure!(
+            embeddings.len() == sequence * self.spec.d_model,
+            "projected embeddings need {} floats",
+            sequence * self.spec.d_model
+        );
+        ensure!(
+            embeddings.iter().all(|value| value.is_finite()),
+            "projected embeddings must be finite"
+        );
+        let hidden = Tensor::from_vec(
+            embeddings.to_vec(),
+            (sequence, self.spec.d_model),
+            &self.device,
+        )?;
+        self.forward_hidden(hidden, sequence, last_only)
+    }
+
+    fn forward_hidden(
+        &self,
+        mut hidden: Tensor,
+        sequence: usize,
+        last_only: bool,
+    ) -> Result<Vec<Vec<f32>>> {
         for layer in 0..self.spec.n_layers {
             let prefix = format!("layers.{layer}.");
             let normalized = self.rmsnorm(
@@ -355,6 +391,41 @@ impl AcceleratorEngine {
             })?,
         )?;
         logits.to_vec2::<f32>().map_err(Into::into)
+    }
+
+    }
+
+    fn assemble_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<Vec<f32>> {
+        let token_rows = self.tensor("token_emb.weight")?.to_vec2::<f32>()?;
+        let token_embeddings: Vec<f32> = token_rows.into_iter().flatten().collect();
+        assemble_embeddings(&self.spec, &token_embeddings, segments)
+    }
+
+    /// Forward caller-projected [sequence, d_model] inputs.
+    pub fn forward_embeddings(&self, embeddings: &[f32], sequence: usize) -> Result<Vec<Vec<f32>>> {
+        self.forward_projected_inner(embeddings, sequence, false)
+    }
+
+    /// Return only the final vocabulary row for caller-projected embeddings.
+    pub fn forward_embeddings_last(&self, embeddings: &[f32], sequence: usize) -> Result<Vec<f32>> {
+        self.forward_projected_inner(embeddings, sequence, true)?
+            .into_iter()
+            .next()
+            .context("accelerator returned no final logits row")
+    }
+
+    /// Forward a sequence assembled from text IDs and projected image/audio features.
+    pub fn forward_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<Vec<Vec<f32>>> {
+        let embeddings = self.assemble_multimodal(segments)?;
+        let sequence = embeddings.len() / self.spec.d_model;
+        self.forward_embeddings(&embeddings, sequence)
+    }
+
+    /// Return only final-position logits for a multimodal prompt.
+    pub fn forward_multimodal_last(&self, segments: &[InputSegment<'_>]) -> Result<Vec<f32>> {
+        let embeddings = self.assemble_multimodal(segments)?;
+        let sequence = embeddings.len() / self.spec.d_model;
+        self.forward_embeddings_last(&embeddings, sequence)
     }
 
     /// Runs the full sequence and returns [sequence, vocabulary] FP32 logits.

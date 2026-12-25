@@ -45,6 +45,42 @@ def test_untrusted_text_that_spells_a_control_token_stays_literal() -> None:
     assert tokenizer.special_id("<|assistant|>") in tokenizer.encode(hostile, allow_special=True)
 
 
+def test_reasoning_effort_is_conditioned_in_unlabelled_system_context() -> None:
+    tokenizer = control_tokenizer()
+    ids, weights = encode_chat(
+        {
+            "reasoning_effort": "think",
+            "messages": [
+                {"role": "user", "content": "solve this carefully"},
+                {"role": "assistant", "content": "verified answer"},
+            ],
+        },
+        tokenizer,
+        ObjectiveConfig(),
+    )
+    decoded = tokenizer.decode_ids(ids)
+    assert "Reasoning mode: think." in decoded
+    assert weights[0] == 0.0
+    assert weights[-1] == 1.0
+    assert any(weight == 1.0 for weight in weights), "assistant response should train normally"
+
+
+def test_reasoning_auto_is_not_accepted_as_a_fixed_sft_label() -> None:
+    tokenizer = control_tokenizer()
+    with pytest.raises(ValueError, match="AUTO reasoning"):
+        encode_chat(
+            {
+                "reasoning_effort": "auto",
+                "messages": [
+                    {"role": "user", "content": "answer"},
+                    {"role": "assistant", "content": "answer"},
+                ],
+            },
+            tokenizer,
+            ObjectiveConfig(),
+        )
+
+
 def test_chat_labels_only_assistant_content_and_ups_thought_spans() -> None:
     tokenizer = control_tokenizer()
     objective = ObjectiveConfig(thought_weight=2.0)
