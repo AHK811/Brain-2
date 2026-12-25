@@ -12,7 +12,7 @@
 
 **One model specification. Multiple implementations. Correctness before performance.**
 
-[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--1-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-1)
+[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--LAB-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-LAB-)
 [![Status](https://img.shields.io/badge/status-research%20%2F%20experimental-d97706?style=flat-square)](#project-status)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-reference%20implementation-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
@@ -128,7 +128,7 @@ The active specification uses grouped-query attention (16 query heads and 4 KV h
 | Mojo kernels | Mojo kernel experiments and driver | Experimental |
 | Benchmark system | Shared workload definitions, reference tensors, parity checks, and timing harness | Implemented for the workloads currently defined |
 
-**Important distinction:** Rust contains a full CPU inference path and a separate Candle tensor runtime. The latter can execute the model on CUDA when compiled with the optional feature; its first version is FP32, does not yet retain a device-side KV cache, and still needs real GPU validation. The pre-existing CUDA/Triton/Mojo folders remain operator-kernel experiments, not complete training stacks.
+**Important distinction:** Rust contains a full CPU inference path and a separate Candle tensor runtime. The latter can execute the model on CUDA when compiled with the optional feature; its first version is FP32, does not yet retain a device-side KV cache, and still needs real GPU validation. The CUDA files are C++17 CUDA kernel experiments; Rust supplies the CPU/Candle inference runtimes. These kernels are not yet wired into the multimodal adapter trainer and do not constitute a complete CUDA training stack.
 
 ## Multimodal development (experimental)
 
@@ -137,8 +137,8 @@ The repository now includes a staged multimodal path. It is **feature-alignment 
 | Modality | Current component | Current limitation |
 |---|---|---|
 | Text | Brain-2 tokenizer, PyTorch Transformer and Rust inference | Base-model quality remains unverified without a completed real-data run |
-| Vision input | Frozen SigLIP 2 encoder plus trainable resampler/projector | Encoder features are precomputed; no Brain-2 vision adapter is shipped |
-| Speech input | Frozen Whisper Tiny encoder plus trainable resampler/projector | Input is mono 16 kHz audio; Urdu quality is not established |
+| Vision input | Frozen SigLIP 2 encoder plus trainable resampler/projector | Encoder features are precomputed; no trained Brain-2 vision adapter weights are shipped |
+| Speech input | Frozen Whisper Tiny encoder plus trainable resampler/projector | Input is mono 16 kHz audio; no trained Brain-2 audio adapter is shipped and Urdu quality is not established |
 | Voice output | Optional Kokoro TTS renderer | Separate English TTS backend, not a Brain-native Talker |
 | Reasoning control | `fast`, `think`, `deep`, and externally scored `auto` budgets | Budget control is implemented; reasoning quality still requires post-training and evaluation |
 
@@ -510,7 +510,7 @@ licensing are completed.
 
 ## Correctness before speed
 
-A benchmark is useful only when the implementations are doing equivalent work. Brain-1 uses a reference-driven process:
+A benchmark is useful only when the implementations are doing equivalent work. Brain-2 uses a reference-driven process:
 
 1. The PyTorch reference produces deterministic inputs and expected outputs for defined workloads.
 2. Those inputs are exported in the formats required by the relevant backends.
