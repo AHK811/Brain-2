@@ -574,17 +574,17 @@ For a useful issue or pull request, include:
 
 Useful entry points:
 
-- [Open an issue](https://github.com/AHK811/Brain-1/issues)
-- [Open a pull request](https://github.com/AHK811/Brain-1/pulls)
-- [View contributors](https://github.com/AHK811/Brain-1/graphs/contributors)
+- [Open an issue](https://github.com/AHK811/Brain-LAB-/issues)
+- [Open a pull request](https://github.com/AHK811/Brain-LAB-/pulls)
+- [View contributors](https://github.com/AHK811/Brain-LAB-/graphs/contributors)
 
 ### Contributors
 
 The contributor panel below is generated from the repository's GitHub contribution history and updates independently of this README.
 
 <p align="center">
-  <a href="https://github.com/AHK811/Brain-1/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=AHK811/Brain-1" alt="Brain-1 contributors" />
+  <a href="https://github.com/AHK811/Brain-LAB-/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=AHK811/Brain-2" alt="Brain-2 contributors" />
   </a>
 </p>
 
@@ -592,8 +592,8 @@ The contributor panel below is generated from the repository's GitHub contributi
 
 <div align="center">
 
-**Brain-1** · Research, implementation, and measurement.
+**Brain-2** · Research, implementation, and measurement.
 
-[GitHub repository](https://github.com/AHK811/Brain-1) · [Issues](https://github.com/AHK811/Brain-1/issues) · [Discussions](https://github.com/AHK811/Brain-1/discussions)
+[GitHub repository](https://github.com/AHK811/Brain-LAB-) · [Issues](https://github.com/AHK811/Brain-LAB-/issues) · [Discussions](https://github.com/AHK811/Brain-LAB-/discussions)
 
 </div>
