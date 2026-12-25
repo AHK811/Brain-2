@@ -102,7 +102,7 @@ def test_adapter_loader_rejects_attention_head_mismatch(smoke_spec, tmp_path) ->
         if name.startswith(("vision_adapter.", "audio_adapter."))
     }
     metadata = {
-        "brainlab.adapter_format": "brainlab-multimodal-adapter-v1",
+        "brainlab.adapter_format": "brainlab-multimodal-adapter-v2",
         "brainlab.base_model_sha256": "a" * 64,
         "brainlab.base_model_name": smoke_spec.name,
         "brainlab.media_tokens": "3",
@@ -144,7 +144,7 @@ def test_adapter_loader_rejects_encoder_mismatch(smoke_spec, tmp_path) -> None:
         if name.startswith(("vision_adapter.", "audio_adapter."))
     }
     metadata = {
-        "brainlab.adapter_format": "brainlab-multimodal-adapter-v1",
+        "brainlab.adapter_format": "brainlab-multimodal-adapter-v2",
         "brainlab.base_model_sha256": "a" * 64,
         "brainlab.base_model_name": smoke_spec.name,
         "brainlab.media_tokens": "3",
