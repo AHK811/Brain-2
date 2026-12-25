@@ -252,8 +252,10 @@ def load_multimodal_adapter(
     path,
     *,
     expected_base_sha256: str,
+    expected_vision_encoder: str | None = None,
+    expected_audio_encoder: str | None = None,
 ) -> dict[str, str]:
-    """Load adapter-only weights after verifying their base-model and shape contract."""
+    """Load adapter weights only when their full encoder and adapter contract matches."""
     from pathlib import Path
 
     destination = Path(path)
@@ -275,6 +277,10 @@ def load_multimodal_adapter(
         "vision": model.vision_adapter,
         "audio": model.audio_adapter,
     }
+    expected_encoders = {
+        "vision": expected_vision_encoder,
+        "audio": expected_audio_encoder,
+    }
     for modality, adapter in configured.items():
         declared = int(metadata.get(f"brainlab.{modality}_feature_dim", "0"))
         actual = adapter.feature_dim if adapter is not None else 0
@@ -282,6 +288,31 @@ def load_multimodal_adapter(
             raise ValueError(
                 f"{modality} feature dimension mismatch: adapter has {actual}, bundle declares {declared}"
             )
+        declared_encoder = metadata.get(f"brainlab.{modality}_encoder", "")
+        expected_encoder = expected_encoders[modality]
+        if adapter is not None:
+            if not expected_encoder:
+                raise ValueError(f"expected_{modality}_encoder is required to load this adapter")
+            if declared_encoder != expected_encoder:
+                raise ValueError(
+                    f"{modality} encoder mismatch: configured {expected_encoder!r}, "
+                    f"bundle requires {declared_encoder!r}"
+                )
+        elif expected_encoder is not None or declared_encoder:
+            raise ValueError(f"{modality} encoder supplied for an unconfigured adapter")
+    configured_heads = {
+        adapter.cross_attention.num_heads
+        for adapter in configured.values()
+        if adapter is not None
+    }
+    if len(configured_heads) != 1:
+        raise ValueError("configured modality adapters must use the same attention-head count")
+    actual_heads = next(iter(configured_heads))
+    declared_heads = int(metadata.get("brainlab.adapter_heads", "0"))
+    if declared_heads != actual_heads:
+        raise ValueError(
+            f"adapter head-count mismatch: model has {actual_heads}, bundle declares {declared_heads}"
+        )
     media_tokens = int(metadata.get("brainlab.media_tokens", "0"))
     configured_tokens = next(
         (adapter.num_tokens for adapter in configured.values() if adapter is not None),

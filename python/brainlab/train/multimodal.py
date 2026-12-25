@@ -251,8 +251,20 @@ def _save_adapter(
     }
     if not state:
         raise ValueError("no modality adapter weights exist to save")
+    adapter_heads = {
+        adapter.cross_attention.num_heads
+        for adapter in (model.vision_adapter, model.audio_adapter)
+        if adapter is not None
+    }
+    if len(adapter_heads) != 1:
+        raise ValueError("configured modality adapters must use the same attention-head count")
+    if vision_feature_dim is not None and not encoder_header.get("vision_model"):
+        raise ValueError("vision encoder ID is required in the adapter training manifest")
+    if audio_feature_dim is not None and not encoder_header.get("audio_model"):
+        raise ValueError("audio encoder ID is required in the adapter training manifest")
     metadata = {
         "brainlab.adapter_format": "brainlab-multimodal-adapter-v1",
+        "brainlab.adapter_heads": str(next(iter(adapter_heads))),
         "brainlab.base_model_sha256": base_sha256,
         "brainlab.base_model_name": model.backbone.spec.name,
         "brainlab.dataset_manifest_sha256": data_sha256,
