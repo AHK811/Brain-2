@@ -64,6 +64,7 @@ class MultimodalFeatureDataset(Dataset):
         self.vocab_size = vocab_size
         self.records: list[dict[str, Any]] = []
         seen: set[str] = set()
+        source_splits: dict[tuple[str, str], str] = {}
         for line_number, raw in enumerate(lines[1:], 2):
             if not raw.strip():
                 continue
@@ -73,10 +74,26 @@ class MultimodalFeatureDataset(Dataset):
             if record_id in seen:
                 raise ValueError(f"duplicate multimodal record id {record_id!r}")
             seen.add(record_id)
+            source = record["source"]
+            source_key = (source["dataset"], source["source_id"])
+            previous_split = source_splits.setdefault(source_key, record["split"])
+            if previous_split != record["split"]:
+                raise ValueError(
+                    f"source {source_key!r} appears in both {previous_split!r} and {record['split']!r}"
+                )
             if record["split"] == split:
                 self.records.append(record)
         if not self.records:
             raise ValueError(f"manifest contains no {split!r} records")
+        modality_sets = {
+            tuple(key for key in ("image_features", "audio_features") if record.get(key) is not None)
+            for record in self.records
+        }
+        if len(modality_sets) != 1:
+            raise ValueError(
+                f"{split} split mixes modality sets {sorted(modality_sets)}; "
+                "prepare separate homogeneous feature manifests or bucket them before training"
+            )
 
     def _validate_record(self, record: Any, line_number: int) -> None:
         if not isinstance(record, dict):

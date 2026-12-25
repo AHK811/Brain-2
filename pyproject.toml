@@ -19,6 +19,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
 brainlab = "brainlab.cli:main"
+brainlab-train-multimodal = "brainlab.train.multimodal:main"
 
 [build-system]
 requires = ["setuptools>=68"]
