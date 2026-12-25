@@ -23,11 +23,12 @@ def test_parity_verdict_reports_coverage_and_refuses_to_claim_full_parity(capsys
         return base
 
     rows = [row(op, f"{op}_fp32_x") for op in REQUIRED_OPS]
-    verdict = parity_verdict(rows, set(REQUIRED_OPS))
+    pairs = {(r["key"], r["backend"]) for r in rows}
+    verdict = parity_verdict(rows, set(REQUIRED_OPS), expected_pairs=pairs, full_scope=True)
     assert verdict["full_parity"] and verdict["complete"] and verdict["scope"] == "full"
     assert verdict["max_abs_err"] == pytest.approx(1e-6)
 
-    assert not parity_verdict(rows, set(REQUIRED_OPS), ["pytorch_eager"])["full_parity"], (
+    assert not parity_verdict(rows, set(REQUIRED_OPS), ["pytorch_eager"], expected_pairs=pairs, full_scope=True)["full_parity"], (
         "an excluded backend is partial parity, never full parity"
     )
     dropped = [item for item in rows if item["op"] != "forward"]
@@ -51,3 +52,30 @@ def test_the_harness_prints_spread_without_inventing_rounds(capsys) -> None:
                 "ms_mad_pct": 12.5, "rounds": 3})
     known = capsys.readouterr().out
     assert "rounds=3 MAD=12.5%" in known
+
+
+@pytest.mark.parametrize("bad", [
+    {"status": "ok", "parity_pass": False},
+    {"status": "error", "parity_pass": False},
+    {"status": "unavailable", "parity_pass": False},
+])
+def test_full_parity_fails_closed_on_bad_backend(bad: dict) -> None:
+    from bench.harness.run_all import REQUIRED_OPS, parity_verdict
+
+    rows = [{"key": op, "op": op, "backend": "reference", "status": "ok", "parity_pass": True}
+            for op in REQUIRED_OPS]
+    pairs = {(r["key"], r["backend"]) for r in rows}
+    rows.append({"key": "forward", "op": "forward", "backend": "other", **bad})
+    pairs.add(("forward", "other"))
+    assert not parity_verdict(rows, set(REQUIRED_OPS), expected_pairs=pairs, full_scope=True)["full_parity"]
+
+
+def test_full_parity_requires_every_pair_and_full_scope() -> None:
+    from bench.harness.run_all import REQUIRED_OPS, parity_verdict
+
+    rows = [{"key": op, "op": op, "backend": "reference", "status": "ok", "parity_pass": True}
+            for op in REQUIRED_OPS]
+    pairs = {(r["key"], r["backend"]) for r in rows}
+    assert not parity_verdict(rows, set(REQUIRED_OPS), expected_pairs=pairs | {("forward", "other")},
+                              full_scope=True)["full_parity"]
+    assert not parity_verdict(rows, set(REQUIRED_OPS), expected_pairs=pairs)["full_parity"]

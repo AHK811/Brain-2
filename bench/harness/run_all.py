@@ -373,34 +373,36 @@ def selected_workloads(args: argparse.Namespace) -> tuple[Workload, ...]:
 REQUIRED_OPS = ("rmsnorm", "softmax", "attention", "matmul", "forward")
 
 
-def parity_verdict(rows: list[dict[str, Any]], selected_ops: set[str],
-                   excluded_backends: Sequence[str] = ()) -> dict[str, Any]:
-    ok = [row for row in rows if row.get("status") == "ok"]
-    measured = sorted({row["op"] for row in ok})
+def parity_verdict(
+    rows: list[dict[str, Any]], selected_ops: set[str], excluded_backends: Sequence[str] = (),
+    *, expected_pairs: set[tuple[str, str]] | None = None, full_scope: bool = False,
+) -> dict[str, Any]:
+    ok = [r for r in rows if r.get("status") == "ok" and r.get("parity_pass") is True]
+    passed = {(r["key"], r["backend"]) for r in ok}
+    measured = sorted({r["op"] for r in ok})
     missing = sorted((set(REQUIRED_OPS) & selected_ops) - set(measured))
-    excluded = sorted(set(excluded_backends or ()))
+    excluded = sorted(set(excluded_backends))
     statuses: dict[str, int] = {}
     for row in rows:
         key = str(row.get("status"))
         statuses[key] = statuses.get(key, 0) + 1
+    failed = sum(r.get("status") == "ok" and r.get("parity_pass") is not True for r in rows)
+    errors = sum(r.get("status") != "ok" for r in rows)
+    missing_pairs = sorted((expected_pairs or set()) - passed)
+    complete = bool(ok) and not missing and not missing_pairs and not failed and not errors
+    full = full_scope and set(REQUIRED_OPS) <= selected_ops and not excluded and bool(expected_pairs) and complete
     return {
-        "workloads_measured": len({row.get("key") for row in ok}),
-        "ops_selected": sorted(selected_ops),
-        "ops_measured": measured,
-        "ops_missing": missing,
-        "backends_measured": sorted({row["backend"] for row in ok}),
-        "backends_excluded": excluded,
-        "max_abs_err": max((row["max_abs_err"] for row in ok if row.get("max_abs_err") is not None), default=None),
-        "max_rel_l2_err": max((row["rel_l2_err"] for row in ok if row.get("rel_l2_err") is not None), default=None),
-        "worst_over_budget": max((row["worst_element_over_budget"] for row in ok
-                                  if row.get("worst_element_over_budget") is not None), default=None),
-        "parity_failures": sum(1 for row in ok if not row.get("parity_pass")),
-        "statuses": statuses,
-        "complete": bool(ok) and not missing,
-        "scope": "full" if set(REQUIRED_OPS) <= selected_ops else "subset",
-        "full_parity": set(REQUIRED_OPS) <= selected_ops and not excluded and not missing and bool(ok),
+        "workloads_measured": len({r.get("key") for r in ok}),
+        "ops_selected": sorted(selected_ops), "ops_measured": measured, "ops_missing": missing,
+        "backends_measured": sorted({r["backend"] for r in ok}), "backends_excluded": excluded,
+        "missing_pairs": [list(p) for p in missing_pairs], "expected_pairs": len(expected_pairs or ()),
+        "max_abs_err": max((r["max_abs_err"] for r in rows if r.get("max_abs_err") is not None), default=None),
+        "max_rel_l2_err": max((r["rel_l2_err"] for r in rows if r.get("rel_l2_err") is not None), default=None),
+        "worst_over_budget": max((r["worst_element_over_budget"] for r in rows
+                                  if r.get("worst_element_over_budget") is not None), default=None),
+        "parity_failures": failed, "backend_errors": errors, "statuses": statuses,
+        "complete": complete, "scope": "full" if full_scope else "subset", "full_parity": bool(full),
     }
-
 
 def shown(value: float | None, default: float) -> float:
     return default if value is None else float(value)
@@ -435,7 +437,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     out_dir = args.out_dir or (root / "bench" / "results")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    registry = [*backend_module.python_backends(), *backend_module.native_backends()]
+    all_backends = [*backend_module.python_backends(), *backend_module.native_backends()]
+    registry = list(all_backends)
     if args.backends:
         registry = [item for item in registry if item.name in set(args.backends)]
     if args.exclude:
@@ -544,6 +547,13 @@ def main(argv: Iterable[str] | None = None) -> int:
             report_row(row)
             rows.append(row)
 
+    expected_pairs = {
+        (w.key, backend.name) for w in workloads for backend in all_backends
+        if w.op in backend.ops and w.dtype in backend.dtypes
+    }
+    selected_keys = {w.key for w in workloads}
+    selected_names = {backend.name for backend in registry}
+    excluded = sorted(set(args.exclude or ()) | ({b.name for b in all_backends} - selected_names))
     document = {
         "schema": SCHEMA,
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -572,6 +582,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                 if (golden_dir / "index.json").is_file() else None
             ),
             "workloads_selected": len(workloads),
+            "workload_keys": sorted(selected_keys),
+            "backends_selected": sorted(selected_names),
             "device": device_name,
             "threads": threads,
             "excluded_backends": list(args.exclude or []),
@@ -580,7 +592,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     slug = "-".join(args.ops)
     path = out_dir / f"{stamp}_{slug}.json"
-    verdict = parity_verdict(rows, {workload.op for workload in workloads}, args.exclude)
+    verdict = parity_verdict(
+        rows, {w.op for w in workloads}, excluded, expected_pairs=expected_pairs,
+        full_scope=selected_keys == {w.key for w in select()},
+    )
     document["verdict"] = verdict
     write_json(path, document)
     failures = [row for row in rows if row.get("status") == "ok" and not row.get("parity_pass")]
@@ -598,7 +613,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(f"FAILED: not a full-parity run (scope={verdict['scope']}, "
               f"excluded={verdict['backends_excluded']}, missing={verdict['ops_missing']})")
         return 1
-    if failures and args.fail_on_parity:
+    if failures and (args.fail_on_parity or args.require_full_parity):
         return 1
     return 0
 

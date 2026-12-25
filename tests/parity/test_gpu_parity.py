@@ -22,7 +22,7 @@ def workload_for(key: str):
     spec = load_model_spec()
     matches = [item for item in select(dtypes=["fp32"]) if item.key == key]
     assert matches, f"no fp32 workload named {key}"
-    return matches[0].with_model(spec.param_count, spec.vocab_size)
+    return matches[0].with_model(spec)
 
 
 @pytest.fixture(scope="module")

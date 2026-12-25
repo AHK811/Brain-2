@@ -149,8 +149,9 @@ def test_flop_formulas_count_useful_work() -> None:
     from brainlab.spec.config import load_model_spec
 
     spec = load_model_spec()
-    forward = get_workload("forward_fp32_1x512").with_model(spec.active_param_count, spec.vocab_size)
-    assert forward.flops == 2.0 * spec.active_param_count * 512
+    forward = get_workload("forward_fp32_1x512").with_model(spec)
+    expected = 2.0 * 512 * spec.forward_matmul_param_count + 2.0 * spec.n_layers * spec.n_heads * spec.head_dim * 512 * 513
+    assert forward.flops == expected
     assert forward.flops < 2.0 * spec.param_count * 512, (
         "top-2 of 8 experts must count the executed parameters, not the stored ones"
     )
