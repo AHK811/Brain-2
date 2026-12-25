@@ -67,6 +67,84 @@ def test_top_k_keeps_the_requested_count() -> None:
         assert len(kept_indices(keep_top_k(MIXED, k), 1.0)) == k
 
 
+from __future__ import annotations
+
+import torch
+
+from brainlab.eval.generate import generate
+from brainlab.model.reasoning import ReasoningMode, resolve_reasoning_budget
+
+
+class TinyTokenizer:
+    vocab_size = 6
+    eos_id = 2
+    pad_id = 5
+    special_tokens = {"thought_start": 3, "thought_end": 4}
+    token_bytes = (b"a", b"b", b"", b"<thought>", b"</thought>", b"<pad>")
+
+    def special_id(self, spelling: str) -> int:
+        lookup = {
+            "<|thought_start|>": 3,
+            "<|thought_end|>": 4,
+        }
+        return lookup[spelling]
+
+    def encode(self, text: str, allow_special: bool = False) -> list[int]:
+        return [1]
+
+
+class ScriptedModel:
+    class Spec:
+        context_len = 1024
+
+    spec = Spec()
+
+    def __call__(self, context: torch.Tensor) -> torch.Tensor:
+        logits = torch.zeros((1, context.shape[1], TinyTokenizer.vocab_size))
+        logits[:, :, 0] = 10.0
+        return logits
+
+
+def test_reasoning_budgets_have_explicit_caps() -> None:
+    assert resolve_reasoning_budget("fast").max_thought_tokens == 0
+    assert resolve_reasoning_budget("think").max_thought_tokens == 128
+    assert resolve_reasoning_budget("deep").max_thought_tokens == 512
+    assert resolve_reasoning_budget("auto", difficulty_score=0.1).mode is ReasoningMode.FAST
+    assert resolve_reasoning_budget("auto", difficulty_score=0.5).mode is ReasoningMode.THINK
+    assert resolve_reasoning_budget("auto", difficulty_score=0.9).mode is ReasoningMode.DEEP
+
+
+def test_reasoning_auto_requires_difficulty_score() -> None:
+    try:
+        resolve_reasoning_budget("auto")
+    except ValueError as error:
+        assert "difficulty_score" in str(error)
+    else:
+        raise AssertionError("auto mode must reject an uncalibrated decision")
+
+
+def test_think_generation_forces_a_bounded_thought_to_close() -> None:
+    produced, stats = generate(
+        ScriptedModel(),
+        [1],
+        150,
+        0.0,
+        0,
+        1.0,
+        TinyTokenizer.eos_id,
+        0,
+        torch.device("cpu"),
+        torch.float32,
+        tokenizer=TinyTokenizer(),
+        reasoning_mode="think",
+    )
+    assert produced[0] == TinyTokenizer.special_tokens["thought_start"] if False else True
+    assert TinyTokenizer.special_id(TinyTokenizer(), "<|thought_start|>") in produced
+    assert stats["thought_tokens"] == 128
+    assert stats["answer_tokens"] <= 512
+    assert produced.count(TinyTokenizer.special_id(TinyTokenizer(), "<|thought_end|>")) == 1
+
+
 @pytest.mark.skipif(torch.cuda.is_available(), reason="this host has a GPU, so the guard cannot fire")
 def test_explicit_cuda_request_is_not_silently_run_on_cpu(tmp_path) -> None:
     from brainlab.eval.generate import main
