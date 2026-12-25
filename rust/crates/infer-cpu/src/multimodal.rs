@@ -33,7 +33,11 @@ pub fn assemble_embeddings(
                 ensure!(!ids.is_empty(), "text segment cannot be empty");
                 for &raw_id in *ids {
                     let id = raw_id as usize;
-                    ensure!(id < spec.vocab_size, "token id {id} outside vocab {}", spec.vocab_size);
+                    ensure!(
+                        id < spec.vocab_size,
+                        "token id {id} outside vocab {}",
+                        spec.vocab_size
+                    );
                     let start = id * width;
                     output.extend_from_slice(&token_embeddings[start..start + width]);
                     sequence += 1;

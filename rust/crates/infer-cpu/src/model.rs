@@ -739,7 +739,8 @@ impl<'w> Engine<'w> {
         self.check_sequence(seq)?;
         self.reset();
         let stamp = profile::start();
-        self.gather(self.weights, ids)?;
+        let weights = self.weights;
+        self.gather(weights, ids)?;
         profile::record("embed_gather", stamp);
         self.run_layers_after_embedding(seq, store_cache)
     }

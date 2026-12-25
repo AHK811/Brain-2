@@ -1,6 +1,6 @@
 use anyhow::{bail, ensure, Context, Result};
 use brainlab_infer::model::{route_topk, ModelSpec, Weights};
-use brainlab_infer::multimodal::{assemble_embeddings, InputSegment};
+use brainlab_infer::multimodal::InputSegment;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::ops::softmax;
 use serde::Deserialize;
@@ -393,12 +393,54 @@ impl AcceleratorEngine {
         logits.to_vec2::<f32>().map_err(Into::into)
     }
 
-    }
-
-    fn assemble_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<Vec<f32>> {
-        let token_rows = self.tensor("token_emb.weight")?.to_vec2::<f32>()?;
-        let token_embeddings: Vec<f32> = token_rows.into_iter().flatten().collect();
-        assemble_embeddings(&self.spec, &token_embeddings, segments)
+    fn assemble_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<(Tensor, usize)> {
+        ensure!(!segments.is_empty(), "multimodal input needs at least one segment");
+        let token_embedding = self.tensor("token_emb.weight")?;
+        let mut pieces = Vec::with_capacity(segments.len());
+        let mut sequence = 0usize;
+        for segment in segments {
+            match segment {
+                InputSegment::TextTokens(ids) => {
+                    ensure!(!ids.is_empty(), "text segment cannot be empty");
+                    ensure!(
+                        ids.iter().all(|id| (*id as usize) < self.spec.vocab_size),
+                        "text segment contains a token outside vocabulary size {}",
+                        self.spec.vocab_size
+                    );
+                    let token_ids = Tensor::new(*ids, &self.device)?;
+                    pieces.push(token_embedding.embedding(&token_ids)?);
+                    sequence += ids.len();
+                }
+                InputSegment::ImageEmbeddings(values) | InputSegment::AudioEmbeddings(values) => {
+                    let width = self.spec.d_model;
+                    ensure!(!values.is_empty(), "media embedding segment cannot be empty");
+                    ensure!(
+                        values.len().is_multiple_of(width),
+                        "media embedding length {} is not divisible by d_model {width}",
+                        values.len()
+                    );
+                    ensure!(
+                        values.iter().all(|value| value.is_finite()),
+                        "media embeddings must be finite"
+                    );
+                    let rows = values.len() / width;
+                    pieces.push(Tensor::from_vec(
+                        values.to_vec(),
+                        (rows, width),
+                        &self.device,
+                    )?);
+                    sequence += rows;
+                }
+            }
+            ensure!(
+                sequence <= self.spec.context_len,
+                "multimodal sequence length {sequence} exceeds context_len {}",
+                self.spec.context_len
+            );
+        }
+        ensure!(sequence > 0, "multimodal input cannot be empty");
+        let refs: Vec<&Tensor> = pieces.iter().collect();
+        Ok((Tensor::cat(&refs, 0)?, sequence))
     }
 
     /// Forward caller-projected [sequence, d_model] inputs.
@@ -416,16 +458,17 @@ impl AcceleratorEngine {
 
     /// Forward a sequence assembled from text IDs and projected image/audio features.
     pub fn forward_multimodal(&self, segments: &[InputSegment<'_>]) -> Result<Vec<Vec<f32>>> {
-        let embeddings = self.assemble_multimodal(segments)?;
-        let sequence = embeddings.len() / self.spec.d_model;
-        self.forward_embeddings(&embeddings, sequence)
+        let (embeddings, sequence) = self.assemble_multimodal(segments)?;
+        self.forward_hidden(embeddings, sequence, false)
     }
 
     /// Return only final-position logits for a multimodal prompt.
     pub fn forward_multimodal_last(&self, segments: &[InputSegment<'_>]) -> Result<Vec<f32>> {
-        let embeddings = self.assemble_multimodal(segments)?;
-        let sequence = embeddings.len() / self.spec.d_model;
-        self.forward_embeddings_last(&embeddings, sequence)
+        let (embeddings, sequence) = self.assemble_multimodal(segments)?;
+        self.forward_hidden(embeddings, sequence, true)?
+            .into_iter()
+            .next()
+            .context("accelerator returned no final logits row")
     }
 
     /// Runs the full sequence and returns [sequence, vocabulary] FP32 logits.
