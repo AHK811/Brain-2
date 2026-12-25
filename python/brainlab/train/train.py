@@ -177,6 +177,51 @@ def move_batch(batch: tuple[np.ndarray, ...], device: torch.device) -> tuple[tor
     return ids, targets, weights, labelled
 
 
+def atomic_optimizer_step(
+    parameters: Sequence[torch.nn.Parameter],
+    optims: Sequence[Optimizer],
+    scaler: torch.amp.GradScaler,
+    max_grad_norm: float,
+) -> tuple[bool, float]:
+    """Unscale and validate every optimizer's gradients before updating any group.
+
+    GradScaler.step(optimizer) makes its skip decision independently per optimizer.
+    That is unsafe for Brain-2's Muon + AdamW split: an overflow in one group could
+    otherwise leave the other group updated. This function makes the overflow
+    decision global, then applies every optimizer or none of them.
+    """
+    if not optims:
+        raise ValueError("at least one optimizer is required")
+    if not math.isfinite(max_grad_norm) or max_grad_norm <= 0:
+        raise ValueError("max_grad_norm must be finite and positive")
+
+    params = tuple(parameters)
+    for optim in optims:
+        scaler.unscale_(optim)
+
+    gradients = [parameter.grad for parameter in params if parameter.grad is not None]
+    if gradients:
+        finite = torch.ones((), dtype=torch.bool, device=gradients[0].device)
+        for gradient in gradients:
+            finite.logical_and_(torch.isfinite(gradient).all())
+        if not bool(finite.item()):
+            # update() consumes the inf checks recorded by unscale_ and backs off
+            # the FP16 scale. No optimizer state or model parameter has been stepped.
+            scaler.update()
+            return False, math.inf
+
+    grad_norm = clip_grad_norm_(params, max_grad_norm)
+    grad_norm_value = float(grad_norm.detach())
+    if not math.isfinite(grad_norm_value):
+        scaler.update()
+        return False, grad_norm_value
+
+    for optim in optims:
+        optim.step()
+    scaler.update()
+    return True, grad_norm_value
+
+
 def evaluate(
     model: TransformerLM,
     batcher: ShardBatcher,
@@ -307,6 +352,7 @@ def train(argv: Sequence[str] | None = None) -> int:
 
     model = TransformerLM(spec, gradient_checkpoint=args.grad_ckpt).to(device=device, dtype=torch.float32)
     model.train()
+    model_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
     if args.init_from:
         warm = load_safetensors_model(args.init_from, device=str(device), dtype=torch.float32, spec=spec)
         model.load_state_dict(warm.state_dict())
@@ -442,16 +488,11 @@ def train(argv: Sequence[str] | None = None) -> int:
         tokens_seen += header["tokens_per_step"]
 
         scale_before = scaler.get_scale()
-        for optim in optims:
-            scaler.unscale_(optim)
-        gnorm = float(clip_grad_norm_(model.parameters(), grad_clip))
-        for optim in optims:
-            scaler.step(optim)
-        scaler.update()
+        step_applied, gnorm = atomic_optimizer_step(model_parameters, optims, scaler, grad_clip)
         for optim in optims:
             optim.zero_grad(set_to_none=True)
 
-        skipped = scaler.get_scale() < scale_before
+        skipped = (not step_applied) or scaler.get_scale() < scale_before
         consecutive_skips = consecutive_skips + 1 if skipped else 0
         zero_grad_streak = zero_grad_streak + 1 if gnorm == 0.0 else 0
 
