@@ -166,7 +166,7 @@ def rows_from_native_dir(directory: Path) -> list[dict[str, Any]]:
     from brainlab.spec.workloads import WORKLOADS
 
     spec = load_model_spec()
-    sized = [workload.with_model(spec.param_count, spec.vocab_size) for workload in WORKLOADS]
+    sized = [workload.with_model(spec.active_param_count, spec.vocab_size) for workload in WORKLOADS]
     by_key = {workload.key: workload for workload in sized}
     rows: list[dict[str, Any]] = []
     for path in sorted(directory.glob("*.json")):

@@ -12,7 +12,7 @@ from brainlab.export.make_golden import build, entropy, operand_arrays, output_n
 from brainlab.kernels.torch_ops import attention_ref, matmul_ref, rmsnorm_ref, softmax_rows
 from brainlab.spec.workloads import Workload, select
 
-from tests.conftest import workload_keys
+from tests.conftest import get_workload, workload_keys
 
 
 def test_golden_index_lists_every_selected_workload(golden_index: dict, golden_dir: Path) -> None:
@@ -118,8 +118,17 @@ def test_flop_formulas_count_useful_work() -> None:
     half = dense / 2.0
     assert abs(attention.flops - half) / half < 2e-3, "counting masked pairs doubles attention GFLOP/s"
 
-    logits = 2.0 * 1024 * 512 * 32768
-    assert logits == 34359738368.0, "the output projection is 34.4 GFLOP at 1x1024 for vocab 32768"
+    logits = 2.0 * 1024 * 1024 * 32768
+    assert logits == 68719476736.0, "the output projection is 68.7 GFLOP at 1x1024 for d_model 1024 and vocab 32768"
+
+    from brainlab.spec.config import load_model_spec
+
+    spec = load_model_spec()
+    forward = get_workload("forward_fp32_1x512").with_model(spec.active_param_count, spec.vocab_size)
+    assert forward.flops == 2.0 * spec.active_param_count * 512
+    assert forward.flops < 2.0 * spec.param_count * 512, (
+        "top-2 of 8 experts must count the executed parameters, not the stored ones"
+    )
 
 
 def test_every_golden_tensor_uses_its_declared_dtype(golden_index: dict, golden_dir: Path) -> None:

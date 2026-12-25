@@ -27,7 +27,7 @@ def workload_for(key: str) -> Workload:
     matches = [item for item in select(dtypes=["fp32"]) if item.key == key]
     if not matches:
         pytest.fail(f"no fp32 workload named {key}; the workload table and this test have drifted")
-    return matches[0].with_model(spec.param_count, spec.vocab_size)
+    return matches[0].with_model(spec.active_param_count, spec.vocab_size)
 
 
 @pytest.fixture(scope="module")

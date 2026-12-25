@@ -12,18 +12,18 @@ from brainlab.export.to_safetensors import load_metadata, load_model, save_model
 from brainlab.model.gpt import TransformerLM
 from brainlab.spec.config import load_model_spec
 
-D_MODEL = 512
-N_LAYER = 8
-N_HEAD = 8
-N_KV_HEAD = 2
+D_MODEL = 1024
+N_LAYER = 16
+N_HEAD = 16
+N_KV_HEAD = 4
 HEAD_DIM = 64
 QKV_OUT = D_MODEL + 2 * N_KV_HEAD * HEAD_DIM
 HIDDEN = 1344
 VOCAB = 32768
 CONTEXT = 4096
-N_EXPERT = 4
-PARAM_TOTAL = 104_882_688
-MODEL_NAME = "brainlab-moe-105m"
+N_EXPERT = 8
+PARAM_TOTAL = 637_699_072
+MODEL_NAME = "brainlab-moe-640m"
 METADATA_KEYS = {
     "brainlab.spec_version",
     "brainlab.name",

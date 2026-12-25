@@ -22,7 +22,7 @@ export PYTHONPATH="$ROOT:$ROOT/python"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$(nproc)}"
 
 exec "$PYTHON" -m bench.harness.run_all \
-  --ops "${OPS:-rmsnorm}" \
+  --ops ${OPS:-rmsnorm} \
   --dtypes "${DTYPES:-fp32}" \
   --reps "${REPS:-30}" \
   --warmup "${WARMUP:-6}" \

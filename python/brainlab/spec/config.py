@@ -78,6 +78,15 @@ class ModelSpec:
     def param_count(self) -> int:
         return sum(math.prod(shape) for shape in self.tensor_shapes().values())
 
+    @property
+    def active_param_count(self) -> int:
+        d, h, v = self.d_model, self.mlp_hidden, self.vocab_size
+        embeddings = v * d if self.tie_embeddings else 2 * v * d
+        per_layer = self.qkv_out * d + d * d + 2 * d + 3 * self.experts_per_token * h * d
+        if self.n_experts > 1:
+            per_layer += self.n_experts * d
+        return embeddings + self.n_layers * per_layer + d
+
     def tensor_shapes(self) -> dict[str, tuple[int, ...]]:
         d, h, v = self.d_model, self.mlp_hidden, self.vocab_size
         shapes = {"token_emb.weight": (v, d), "final_norm.weight": (d,)}

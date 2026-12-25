@@ -16,7 +16,7 @@ from brainlab.train.train import resolve_device, resolve_dtype, train
 @pytest.fixture
 def tiny_spec():
     spec = replace(
-        load_model_spec(), d_model=16, n_layers=1, n_heads=2, head_dim=8,
+        load_model_spec(), d_model=16, n_layers=1, n_heads=2, n_kv_heads=1, head_dim=8,
         mlp_hidden=64, vocab_size=320, context_len=32, residual_scale_layers=1,
     )
     return replace(spec, param_budget=spec.param_count)

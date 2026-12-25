@@ -1,0 +1,922 @@
+{
+  "created_utc": "2026-12-25T12:20:25+00:00",
+  "host": {
+    "cpu_count": 4,
+    "device_requested": "cpu",
+    "mojo": {
+      "missing": "/mnt/d/BRAIN-LAB/bench/results/mojo_status.json"
+    },
+    "numpy": "2.5.4",
+    "platform": "Linux 6.18.33.2-microsoft-standard-WSL2 x86_64",
+    "processor": "unknown",
+    "python": "3.14.4",
+    "rust": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "safetensors": "0.8.0",
+    "torch": "2.15.0+cpu",
+    "triton": null
+  },
+  "peak": {
+    "device": "cpu:x86_64",
+    "source": "unknown",
+    "value_gbytes_per_s": null
+  },
+  "rows": [
+    {
+      "backend": "triton_rmsnorm",
+      "device": "cuda",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda via triton",
+      "key": "rmsnorm_fp32_4096x512",
+      "note": "no CUDA device visible",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "cuda_ceiling",
+      "device": "cuda",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda nvcc hand-written",
+      "key": "rmsnorm_fp32_4096x512",
+      "note": "cuda is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "mojo_cpu",
+      "device": "cpu",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_4096x512",
+      "note": "mojo is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_eager",
+      "device": "cpu",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 8388608.0,
+      "gb_s": 0.6846583570201592,
+      "gflops": 0.3422873953807607,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_4096x512",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_mad_pct": 1.881872972798514,
+      "ms_median": 24.507498999980726,
+      "ms_min": 24.046298999991222,
+      "ms_p90": 35.43299899999397,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 5
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 1.881872972798514,
+        "ms_median": 24.507498999980726,
+        "ms_min": 24.046298999991222,
+        "ms_p90": 35.43299899999397,
+        "reps": 3,
+        "samples_ms": [
+          24.046298999991222,
+          24.507498999980726,
+          35.43299899999397
+        ]
+      },
+      "traffic_bytes": 16779264,
+      "worst_element_over_budget": -1.0000000457209604e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_compile",
+      "device": "cpu",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 8388608.0,
+      "gb_s": 12.104504400404974,
+      "gflops": 6.051513490059657,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_4096x512",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.6684384137463583e-08,
+      "ms_mad_pct": 1.8612032877223885,
+      "ms_median": 1.3862000000131047,
+      "ms_min": 1.2830999999948745,
+      "ms_p90": 1.4119999999877564,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 5.9195996405308655e-08,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 1.8612032877223885,
+        "ms_median": 1.3862000000131047,
+        "ms_min": 1.2830999999948745,
+        "ms_p90": 1.4119999999877564,
+        "reps": 3,
+        "samples_ms": [
+          1.2830999999948745,
+          1.3862000000131047,
+          1.4119999999877564
+        ]
+      },
+      "traffic_bytes": 16779264,
+      "worst_element_over_budget": -1.0000000457209604e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "rust_cpu",
+      "device": "cpu",
+      "dims": [
+        4096,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 8388608.0,
+      "gb_s": 17.41490814737935,
+      "gflops": 8.706391281785159,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_4096x512",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.258721131344113e-08,
+      "ms_median": 0.9634999999999999,
+      "ms_min": 0.9372,
+      "ms_p90": 1.0948,
+      "native": {
+        "backend": "rust_cpu",
+        "dtype": "fp32",
+        "golden_dtype": "fp32",
+        "hardware": {
+          "available_parallelism": 4,
+          "avx": true,
+          "avx2": true,
+          "backend": "rust_cpu",
+          "engine_version": "0.1.0",
+          "pointer_width": 64,
+          "rayon_threads": 4,
+          "threads_requested": 4
+        },
+        "key": "rmsnorm_fp32_4096x512",
+        "op": "rmsnorm",
+        "reps": 3,
+        "result": {
+          "flops": 8388608.0,
+          "gb_s": 17.41490814737935,
+          "kernel": "rmsnorm_par",
+          "parity": {
+            "atol": 1e-05,
+            "elementwise_pass": true,
+            "max_abs_err": 1.9073486328125e-06,
+            "parity_pass": true,
+            "rel_l2_err": 5.1225634862859064e-08,
+            "rel_l2_limit": 1e-05,
+            "rel_pass": true,
+            "rtol": 0.0001
+          },
+          "shape": "4096x512",
+          "summary": {
+            "ms_max": 1.0948,
+            "ms_median": 0.9634999999999999,
+            "ms_min": 0.9372,
+            "ms_p90": 1.0948
+          },
+          "threads": 4,
+          "timing_mode": "per-rep wall clock"
+        },
+        "warmup": 1
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": 1270.9251469999856,
+      "rel_l2_err": 5.122563486286643e-08,
+      "rel_l2_limit": 1e-05,
+      "rtol": 0.0001,
+      "status": "ok",
+      "traffic_bytes": 16779264,
+      "worst_element_over_budget": -1.0000000457209604e-05
+    },
+    {
+      "backend": "triton_rmsnorm",
+      "device": "cuda",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda via triton",
+      "key": "rmsnorm_fp32_1024x512",
+      "note": "no CUDA device visible",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "cuda_ceiling",
+      "device": "cuda",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda nvcc hand-written",
+      "key": "rmsnorm_fp32_1024x512",
+      "note": "cuda is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "mojo_cpu",
+      "device": "cpu",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1024x512",
+      "note": "mojo is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_eager",
+      "device": "cpu",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2097152.0,
+      "gb_s": 5.425148028384646,
+      "gflops": 2.7112501615743665,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1024x512",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_mad_pct": 5.7142857167003385,
+      "ms_median": 0.7735000000081982,
+      "ms_min": 0.7292999999890526,
+      "ms_p90": 1.5815000000145574,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 5.7142857167003385,
+        "ms_median": 0.7735000000081982,
+        "ms_min": 0.7292999999890526,
+        "ms_p90": 1.5815000000145574,
+        "reps": 3,
+        "samples_ms": [
+          0.7292999999890526,
+          0.7735000000081982,
+          1.5815000000145574
+        ]
+      },
+      "traffic_bytes": 4196352,
+      "worst_element_over_budget": -1.0000021074255585e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_compile",
+      "device": "cpu",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2097152.0,
+      "gb_s": 17.448449065199835,
+      "gflops": 8.719966736341938,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1024x512",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.493210884453977e-08,
+      "ms_mad_pct": 8.316008319005752,
+      "ms_median": 0.24049999998965177,
+      "ms_min": 0.2204999999833035,
+      "ms_p90": 0.27640000001838416,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 5.885773800295295e-08,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 8.316008319005752,
+        "ms_median": 0.24049999998965177,
+        "ms_min": 0.2204999999833035,
+        "ms_p90": 0.27640000001838416,
+        "reps": 3,
+        "samples_ms": [
+          0.2204999999833035,
+          0.24049999998965177,
+          0.27640000001838416
+        ]
+      },
+      "traffic_bytes": 4196352,
+      "worst_element_over_budget": -1.0000021074255585e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "rust_cpu",
+      "device": "cpu",
+      "dims": [
+        1024,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2097152.0,
+      "gb_s": 20.030319809069216,
+      "gflops": 10.010272076372315,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1024x512",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.1369922293274527e-08,
+      "ms_median": 0.2095,
+      "ms_min": 0.1905,
+      "ms_p90": 0.2128,
+      "native": {
+        "backend": "rust_cpu",
+        "dtype": "fp32",
+        "golden_dtype": "fp32",
+        "hardware": {
+          "available_parallelism": 4,
+          "avx": true,
+          "avx2": true,
+          "backend": "rust_cpu",
+          "engine_version": "0.1.0",
+          "pointer_width": 64,
+          "rayon_threads": 4,
+          "threads_requested": 4
+        },
+        "key": "rmsnorm_fp32_1024x512",
+        "op": "rmsnorm",
+        "reps": 3,
+        "result": {
+          "flops": 2097152.0,
+          "gb_s": 20.030319809069216,
+          "kernel": "rmsnorm_par",
+          "parity": {
+            "atol": 1e-05,
+            "elementwise_pass": true,
+            "max_abs_err": 1.9073486328125e-06,
+            "parity_pass": true,
+            "rel_l2_err": 5.134615652306243e-08,
+            "rel_l2_limit": 1e-05,
+            "rel_pass": true,
+            "rtol": 0.0001
+          },
+          "shape": "1024x512",
+          "summary": {
+            "ms_max": 0.2128,
+            "ms_median": 0.2095,
+            "ms_min": 0.1905,
+            "ms_p90": 0.2128
+          },
+          "threads": 4,
+          "timing_mode": "per-rep wall clock"
+        },
+        "warmup": 1
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": 660.4514370000061,
+      "rel_l2_err": 5.134615652306503e-08,
+      "rel_l2_limit": 1e-05,
+      "rtol": 0.0001,
+      "status": "ok",
+      "traffic_bytes": 4196352,
+      "worst_element_over_budget": -1.0000021074255585e-05
+    },
+    {
+      "backend": "triton_rmsnorm",
+      "device": "cuda",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda via triton",
+      "key": "rmsnorm_fp32_2000x384",
+      "note": "no CUDA device visible",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "cuda_ceiling",
+      "device": "cuda",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda nvcc hand-written",
+      "key": "rmsnorm_fp32_2000x384",
+      "note": "cuda is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "mojo_cpu",
+      "device": "cpu",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_2000x384",
+      "note": "mojo is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_eager",
+      "device": "cpu",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 3072000.0,
+      "gb_s": 5.100029875523792,
+      "gflops": 2.549377593363555,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_2000x384",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_mad_pct": 2.6058091296019597,
+      "ms_median": 1.2049999999987904,
+      "ms_min": 1.1735999999871183,
+      "ms_p90": 1.2509000000022752,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 2.6058091296019597,
+        "ms_median": 1.2049999999987904,
+        "ms_min": 1.1735999999871183,
+        "ms_p90": 1.2509000000022752,
+        "reps": 3,
+        "samples_ms": [
+          1.1735999999871183,
+          1.2049999999987904,
+          1.2509000000022752
+        ]
+      },
+      "traffic_bytes": 6145536,
+      "worst_element_over_budget": -1.0000059820291655e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_compile",
+      "device": "cpu",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 3072000.0,
+      "gb_s": 5.676645113670441,
+      "gflops": 2.8376131535468336,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_2000x384",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.521248807012654e-08,
+      "ms_mad_pct": 54.664696102058684,
+      "ms_median": 1.0825999999894975,
+      "ms_min": 0.4907999999943513,
+      "ms_p90": 2.4258010000153263,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 5.958582270689023e-08,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 54.664696102058684,
+        "ms_median": 1.0825999999894975,
+        "ms_min": 0.4907999999943513,
+        "ms_p90": 2.4258010000153263,
+        "reps": 3,
+        "samples_ms": [
+          0.4907999999943513,
+          1.0825999999894975,
+          2.4258010000153263
+        ]
+      },
+      "traffic_bytes": 6145536,
+      "worst_element_over_budget": -1.0000059820291655e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "rust_cpu",
+      "device": "cpu",
+      "dims": [
+        2000,
+        384
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 3072000.0,
+      "gb_s": 12.176611848622946,
+      "gflops": 6.086784228254409,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_2000x384",
+      "max_abs_err": 1.9073486328125e-06,
+      "mean_abs_err": 1.0709818957307011e-08,
+      "ms_median": 0.5046999999999999,
+      "ms_min": 0.4897,
+      "ms_p90": 0.6024,
+      "native": {
+        "backend": "rust_cpu",
+        "dtype": "fp32",
+        "golden_dtype": "fp32",
+        "hardware": {
+          "available_parallelism": 4,
+          "avx": true,
+          "avx2": true,
+          "backend": "rust_cpu",
+          "engine_version": "0.1.0",
+          "pointer_width": 64,
+          "rayon_threads": 4,
+          "threads_requested": 4
+        },
+        "key": "rmsnorm_fp32_2000x384",
+        "op": "rmsnorm",
+        "reps": 3,
+        "result": {
+          "flops": 3072000.0,
+          "gb_s": 12.176611848622946,
+          "kernel": "rmsnorm_par",
+          "parity": {
+            "atol": 1e-05,
+            "elementwise_pass": true,
+            "max_abs_err": 1.9073486328125e-06,
+            "parity_pass": true,
+            "rel_l2_err": 4.985625283707523e-08,
+            "rel_l2_limit": 1e-05,
+            "rel_pass": true,
+            "rtol": 0.0001
+          },
+          "shape": "2000x384",
+          "summary": {
+            "ms_max": 0.6024,
+            "ms_median": 0.5046999999999999,
+            "ms_min": 0.4897,
+            "ms_p90": 0.6024
+          },
+          "threads": 4,
+          "timing_mode": "per-rep wall clock"
+        },
+        "warmup": 1
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": 144.76250800001367,
+      "rel_l2_err": 4.985625283708087e-08,
+      "rel_l2_limit": 1e-05,
+      "rtol": 0.0001,
+      "status": "ok",
+      "traffic_bytes": 6145536,
+      "worst_element_over_budget": -1.0000059820291655e-05
+    },
+    {
+      "backend": "triton_rmsnorm",
+      "device": "cuda",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda via triton",
+      "key": "rmsnorm_fp32_1x512",
+      "note": "no CUDA device visible",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "cuda_ceiling",
+      "device": "cuda",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cuda nvcc hand-written",
+      "key": "rmsnorm_fp32_1x512",
+      "note": "cuda is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "backend": "mojo_cpu",
+      "device": "cpu",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1x512",
+      "note": "mojo is not configured",
+      "op": "rmsnorm",
+      "parity_pass": false,
+      "status": "unavailable"
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_eager",
+      "device": "cpu",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2048.0,
+      "gb_s": 0.09555209950437454,
+      "gflops": 0.03185069983479152,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1x512",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_mad_pct": 29.39346808808654,
+      "ms_median": 0.06430000001955705,
+      "ms_min": 0.02739999999334941,
+      "ms_p90": 0.08320000000594518,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 29.39346808808654,
+        "ms_median": 0.06430000001955705,
+        "ms_min": 0.02739999999334941,
+        "ms_p90": 0.08320000000594518,
+        "reps": 3,
+        "samples_ms": [
+          0.02739999999334941,
+          0.06430000001955705,
+          0.08320000000594518
+        ]
+      },
+      "traffic_bytes": 6144,
+      "worst_element_over_budget": -1.0087324378546329e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "pytorch_compile",
+      "device": "cpu",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2048.0,
+      "gb_s": 0.20277227709298518,
+      "gflops": 0.06759075903099505,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1x512",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_mad_pct": 1.6501650112388866,
+      "ms_median": 0.030300000020133666,
+      "ms_min": 0.029800000021396045,
+      "ms_p90": 0.032900000007884955,
+      "native": {
+        "reps_used": 3,
+        "warmup_used": 50
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": null,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rounds": 3,
+      "rtol": 0.0001,
+      "status": "ok",
+      "timing": {
+        "ms_mad_pct": 1.6501650112388866,
+        "ms_median": 0.030300000020133666,
+        "ms_min": 0.029800000021396045,
+        "ms_p90": 0.032900000007884955,
+        "reps": 3,
+        "samples_ms": [
+          0.029800000021396045,
+          0.030300000020133666,
+          0.032900000007884955
+        ]
+      },
+      "traffic_bytes": 6144,
+      "worst_element_over_budget": -1.0087324378546329e-05
+    },
+    {
+      "atol": 1e-05,
+      "backend": "rust_cpu",
+      "device": "cpu",
+      "dims": [
+        1,
+        512
+      ],
+      "dtype": "fp32",
+      "finite": true,
+      "flops": 2048.0,
+      "gb_s": 61.44,
+      "gflops": 20.48,
+      "hardware": "cpu x 4 threads",
+      "key": "rmsnorm_fp32_1x512",
+      "max_abs_err": 0.0,
+      "mean_abs_err": 0.0,
+      "ms_median": 9.999999999999999e-05,
+      "ms_min": 9.999999999999999e-05,
+      "ms_p90": 0.0006,
+      "native": {
+        "backend": "rust_cpu",
+        "dtype": "fp32",
+        "golden_dtype": "fp32",
+        "hardware": {
+          "available_parallelism": 4,
+          "avx": true,
+          "avx2": true,
+          "backend": "rust_cpu",
+          "engine_version": "0.1.0",
+          "pointer_width": 64,
+          "rayon_threads": 4,
+          "threads_requested": 4
+        },
+        "key": "rmsnorm_fp32_1x512",
+        "op": "rmsnorm",
+        "reps": 3,
+        "result": {
+          "flops": 2048.0,
+          "gb_s": 61.44,
+          "kernel": "rmsnorm_par",
+          "parity": {
+            "atol": 1e-05,
+            "elementwise_pass": true,
+            "max_abs_err": 0.0,
+            "parity_pass": true,
+            "rel_l2_err": 0.0,
+            "rel_l2_limit": 1e-05,
+            "rel_pass": true,
+            "rtol": 0.0001
+          },
+          "shape": "1x512",
+          "summary": {
+            "ms_max": 0.0006,
+            "ms_median": 9.999999999999999e-05,
+            "ms_min": 9.999999999999999e-05,
+            "ms_p90": 0.0006
+          },
+          "threads": 4,
+          "timing_mode": "per-rep wall clock"
+        },
+        "warmup": 1
+      },
+      "op": "rmsnorm",
+      "parity_pass": true,
+      "process_ms": 71.73481300000617,
+      "rel_l2_err": 0.0,
+      "rel_l2_limit": 1e-05,
+      "rtol": 0.0001,
+      "status": "ok",
+      "traffic_bytes": 6144,
+      "worst_element_over_budget": -1.0087324378546329e-05
+    }
+  ],
+  "schema": 1,
+  "settings": {
+    "dtypes": [
+      "fp32"
+    ],
+    "golden_dir": "/mnt/d/BRAIN-LAB/tests/golden",
+    "omp_num_threads": "4",
+    "ops": [
+      "rmsnorm"
+    ],
+    "rayon_num_threads": null,
+    "reps": 3,
+    "rounds": 0,
+    "threads": 4,
+    "torch_threads": 4,
+    "warmup": 1
+  },
+  "spec": {
+    "context_len": 4096,
+    "d_model": 1024,
+    "dropout": 0.0,
+    "experts_per_token": 2,
+    "head_dim": 64,
+    "init_std": 0.02,
+    "mlp_hidden": 1344,
+    "n_experts": 8,
+    "n_heads": 16,
+    "n_kv_heads": 4,
+    "n_layers": 16,
+    "name": "brainlab-moe-640m",
+    "param_budget": 640000000,
+    "param_tolerance": 0.02,
+    "qkv_fused": true,
+    "residual_scale_layers": 16,
+    "rms_norm_eps": 1e-06,
+    "rope_theta": 10000.0,
+    "router_aux_loss_coef": 0.01,
+    "tie_embeddings": false,
+    "vocab_size": 32768
+  },
+  "tag": "wsl-single-host"
+}

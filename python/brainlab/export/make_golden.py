@@ -155,12 +155,13 @@ def build_all(
         if seed is not None:
             workload = workload.with_seed(seed)
         if workload.op == "forward":
-            workload = workload.with_model(spec.param_count, spec.vocab_size)
+            workload = workload.with_model(spec.active_param_count, spec.vocab_size)
         records.append(build(workload, index, out_dir, spec, model, write_raw))
 
     index_doc = {
         "spec": spec.to_dict(),
         "param_count": spec.param_count,
+        "active_param_count": spec.active_param_count,
         "model_file": MODEL_FILE if with_model else None,
         "producer": {
             "torch": torch.__version__,

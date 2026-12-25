@@ -224,6 +224,7 @@ def run_one(
         row["ms_min"] = outcome.timing.min_ms
         row["ms_p90"] = outcome.timing.p90_ms
         row["ms_mad_pct"] = outcome.timing.mad_pct
+        row["rounds"] = outcome.timing.reps
     else:
         for candidate in ("ms_min", "ms_p90"):
             value = backend_module.dig(outcome.native, (candidate,), ("result", candidate), ("result", "summary", candidate))
@@ -371,10 +372,17 @@ def shown(value: float | None, default: float) -> float:
 def report_row(row: dict[str, Any]) -> None:
     marker = "PASS" if row.get("parity_pass") else (row.get("status") or "FAIL")
     spread = row.get("ms_mad_pct")
+    rounds = row.get("rounds")
+    if spread is None:
+        spread_note = ""
+    elif rounds is None:
+        spread_note = f"  MAD={spread:.1f}%"
+    else:
+        spread_note = f"  rounds={rounds} MAD={spread:.1f}%"
     print(
         f"    {marker:>12s}  ms={shown(row.get('ms_median'), float('nan')):.4f}  "
         f"GB/s={shown(row.get('gb_s'), 0.0):.1f}  rel_l2={shown(row.get('rel_l2_err'), float('nan')):.3e}"
-        + (f"  rounds={row['rounds']} MAD={spread:.1f}%" if spread is not None else "")
+        + spread_note
         + (f"  {row.get('error') or row.get('note') or ''}" if marker != "PASS" else "")
     )
 
@@ -407,6 +415,12 @@ def main(argv: Iterable[str] | None = None) -> int:
         return 0
 
     threads = args.threads or (os.cpu_count() or 1)
+    selected = selected_workloads(args)
+    if not selected:
+        raise SystemExit(
+            f"harness selected no workloads for ops={args.ops} dtypes={args.dtypes} keys={args.keys}; "
+            "each op must be its own argument, e.g. --ops rmsnorm softmax attention matmul forward"
+        )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu":
         torch.set_num_threads(threads)
@@ -418,7 +432,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     spec = load_model_spec()
     model, model_path = model_for(device, root, golden_dir)
 
-    workloads = tuple(workload.with_model(spec.param_count, spec.vocab_size) for workload in selected_workloads(args))
+    workloads = tuple(workload.with_model(spec.active_param_count, spec.vocab_size) for workload in selected)
     print(f"device={device} {device_name} peak={peak_value.value} GB/s ({peak_value.source}) threads={threads}")
     print(f"workloads={len(workloads)} backends={len(registry)} golden={golden_dir}")
 

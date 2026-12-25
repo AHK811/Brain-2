@@ -1,14 +1,18 @@
+[generation]
+active = "brain2_moe_640m"
+frozen = ["spec/generations/brain1_moe_105m.toml", "spec/generations/brain2_moe_640m.toml"]
+
 [model]
-name = "brainlab-moe-105m"
-d_model = 512
-n_layers = 8
-n_heads = 8
-n_kv_heads = 2
+name = "brainlab-moe-640m"
+d_model = 1024
+n_layers = 16
+n_heads = 16
+n_kv_heads = 4
 head_dim = 64
 vocab_size = 32768
 context_len = 4096
 mlp_hidden = 1344
-n_experts = 4
+n_experts = 8
 experts_per_token = 2
 router_aux_loss_coef = 0.01
 rms_norm_eps = 1e-6
@@ -16,9 +20,9 @@ rope_theta = 10000.0
 dropout = 0.0
 tie_embeddings = false
 qkv_fused = true
-init_std = 0.028
-residual_scale_layers = 8
-param_budget = 105000000
+init_std = 0.02
+residual_scale_layers = 16
+param_budget = 640000000
 param_tolerance = 0.02
 
 [precision]
@@ -53,10 +57,10 @@ scale_floor = 1.0
 
 [batch]
 seq_len = 1024
-micro_batch = 8
-accum_steps = 4
+micro_batch = 1
+accum_steps = 32
 eval_every = 250
-eval_batches = 64
+eval_batches = 32
 log_every = 10
 
 [objective]

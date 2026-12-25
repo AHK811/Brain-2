@@ -9,6 +9,7 @@ from brainlab.util import configure_stdout
 COMMANDS = {
     "golden": ("brainlab.export.make_golden", "main"),
     "prepare": ("brainlab.data.prepare", "main"),
+    "tokcheck": ("brainlab.tok.verify", "main"),
     "train": ("brainlab.train.train", "main"),
     "export": ("brainlab.export.to_safetensors", "main"),
     "distribute": ("brainlab.distribute", "main"),

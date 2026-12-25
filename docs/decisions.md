@@ -5,8 +5,8 @@ true for the decision to be revisited. Nothing here is a tutorial.
 
 ## D001 - One spec, many implementations
 
-`spec/` is the source of truth and contains no code. The 33M model is built once in PyTorch and rebuilt in
-Rust, Triton, CUDA and Mojo against that same description, then measured against the PyTorch reference.
+`spec/` is the source of truth and contains no code. The model is built once in PyTorch and rebuilt in
+Rust, Candle-GPU, Triton, CUDA and Mojo against that same description, then measured against the PyTorch reference.
 
 **Rejected:** four partial models that each look reasonable alone. That produces four artifacts and zero
 comparable numbers, because every backend quietly differs in eps, RoPE convention or dtype accumulation.

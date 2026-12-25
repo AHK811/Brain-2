@@ -32,6 +32,9 @@ golden *OPS:
 prepare *ARGS:
     {{py}} -m brainlab.data.prepare {{ARGS}}
 
+tokcheck DIRS:
+    {{py}} -m brainlab.tok.verify {{DIRS}}
+
 overfit:
     MSYS_NO_PATHCONV=1 wsl.exe bash -c "bash /mnt/d/BRAIN-LAB/scripts/wsl_run.sh /mnt/d/BRAIN-LAB/scripts/wsl_overfit_check.sh"
 
@@ -92,19 +95,19 @@ data:
 train *ARGS:
     {{py}} -m brainlab.train.train {{ARGS}}
 
-export SRC=checkpoints/last.pt DST=checkpoints/brainlab-moe-105m.safetensors DT=f32:
+export SRC=checkpoints/last.pt DST=checkpoints/brainlab-moe-640m.safetensors DT=f32:
     {{py}} -m brainlab.export.to_safetensors --checkpoint {{SRC}} --out {{DST}} --dtype {{DT}}
 
-eval CKPT=checkpoints/brainlab-moe-105m.safetensors:
+eval CKPT=checkpoints/brainlab-moe-640m.safetensors:
     {{py}} -m brainlab.eval.perplexity --model {{CKPT}}
 
-gen PROMPT="hello" CKPT=checkpoints/brainlab-moe-105m.safetensors TOK=data/tokenizer:
+gen PROMPT="hello" CKPT=checkpoints/brainlab-moe-640m.safetensors TOK=data/tokenizer:
     {{py}} -m brainlab.eval.generate --model {{CKPT}} --tokenizer-dir {{TOK}} --prompt "{{PROMPT}}"
 
-rust-gen CKPT=checkpoints/brainlab-moe-105m.safetensors TOK=data/tokenizer:
+rust-gen CKPT=checkpoints/brainlab-moe-640m.safetensors TOK=data/tokenizer:
     cd rust && {{cargo}} run --release -p brainlab-infer-cpu --bin brainlab -- generate --model {{CKPT}} --tokenizer {{TOK}}
 
-rust-info CKPT=checkpoints/brainlab-moe-105m.safetensors:
+rust-info CKPT=checkpoints/brainlab-moe-640m.safetensors:
     cd rust && {{cargo}} run --release -p brainlab-infer-cpu --bin brainlab -- info --model {{CKPT}}
 
 wsl-check:
