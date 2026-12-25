@@ -26,9 +26,12 @@ class _FrozenEncoder(nn.Module):
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
         self.device = torch.device(device)
+        self.eval()
 
     def train(self, mode: bool = True):
-        super().train(mode)
+        # Frozen encoders must remain in inference mode even when a parent calls train().
+        # This prevents dropout and running-stat updates in the pretrained backbone.
+        super().train(False)
         self.model.eval()
         return self
 

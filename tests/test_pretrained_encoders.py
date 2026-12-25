@@ -56,6 +56,8 @@ def test_frozen_siglip_encoder_returns_visual_tokens() -> None:
     result = encoder([object(), object()])
     assert result.shape == (2, 7, 4)
     assert not encoder.training and not encoder.model.training
+    encoder.train()
+    assert not encoder.training and not encoder.model.training
     assert all(not parameter.requires_grad for parameter in encoder.parameters())
 
 

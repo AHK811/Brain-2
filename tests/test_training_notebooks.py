@@ -107,7 +107,7 @@ def test_clone_and_reuse_real_local_checkout(helpers, tmp_path):
     invalid = tmp_path / "not a checkout"
     invalid.mkdir()
     (invalid / "keep.txt").write_text("keep", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="Not a Brain-1 checkout"):
+    with pytest.raises(RuntimeError, match="Not a Brain-2 checkout"):
         helpers["ensure_checkout"](invalid, ROOT.as_uri())
     assert (invalid / "keep.txt").read_text(encoding="utf-8") == "keep"
     with pytest.raises(subprocess.CalledProcessError) as error:
