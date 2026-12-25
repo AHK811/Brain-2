@@ -45,17 +45,34 @@ def golden_root(golden_dir: Path) -> Path:
 
 def harness_row(backend_name: str, workload: Workload, golden_root: Path, tmp_path: Path) -> dict[str, Any]:
     arrays = load_inputs(golden_root, workload)
-    context = context_for(workload, repo_root(), golden_root, golden_root / "raw", tmp_path, 5, 2, 1, 600, "")
+    is_forward = workload.op == "forward"
+    reps, warmup = (1, 0) if is_forward else (5, 2)
+    context = context_for(
+        workload,
+        repo_root(),
+        golden_root,
+        golden_root / "raw",
+        tmp_path,
+        reps,
+        warmup,
+        1,
+        600,
+        "",
+    )
     context["run_device"] = "cpu"
-    model, model_path = model_for("cpu", repo_root(), golden_root)
-    context["model"] = model_path
+    model = None
+    if is_forward:
+        model, model_path = model_for("cpu", repo_root(), golden_root)
+        context["model"] = model_path
+        if model is None:
+            return {"status": "unavailable", "note": "golden forward model is missing"}
     for backend in [*python_backends(), *native_backends()]:
         if backend.name != backend_name or workload.op not in backend.ops:
             continue
         ok, note = backend.available(context) if isinstance(backend, NativeBackend) else backend.available()
         if not ok:
             return {"status": "unavailable", "note": note}
-        return run_one(workload, backend, arrays, context, model, 5, 2, "cpu", CEILING)
+        return run_one(workload, backend, arrays, context, model, reps, warmup, "cpu", CEILING)
     return {"status": "not_registered", "note": f"no backend named {backend_name} claims op {workload.op}"}
 
 
