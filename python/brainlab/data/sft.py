@@ -15,6 +15,7 @@ from brainlab.data.shards import write_weighted_shards
 from brainlab.spec.config import load_raw_config
 from brainlab.tok.reference import Tokenizer
 from brainlab.train.objective import ObjectiveConfig, control_id, tokenizer_provenance
+from brainlab.model.reasoning import ReasoningMode, reasoning_mode_instruction
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,15 @@ def encode_chat(
     messages = record.get("messages")
     if not isinstance(messages, list) or not messages:
         raise ValueError("chat_sft requires a non-empty messages list")
+    effort = record.get("reasoning_effort")
+    if effort is not None:
+        try:
+            selected_effort = ReasoningMode(effort)
+        except (TypeError, ValueError):
+            raise ValueError("reasoning_effort must be fast, think or deep") from None
+        if selected_effort is ReasoningMode.AUTO:
+            raise ValueError("AUTO reasoning is an inference policy, not a fixed SFT label")
+        messages = [{"role": "system", "content": reasoning_mode_instruction(selected_effort)}, *messages]
     roles = {role: control_id(tokenizer, getattr(chat_format, role)) for role in ("system", "user", "assistant")}
     turn_end = control_id(tokenizer, chat_format.turn_end)
     if len(set([*roles.values(), turn_end])) != 4:

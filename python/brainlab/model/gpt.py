@@ -71,11 +71,15 @@ class TransformerLM(nn.Module):
     def num_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
-    def _hidden(self, ids: Tensor) -> tuple[Tensor, Tensor]:
-        if ids.ndim != 2 or not 0 < ids.shape[-1] <= self.spec.context_len:
-            raise ValueError(f"expected nonempty B,T token ids with T <= context_len {self.spec.context_len}")
-        x = self.drop(self.token_emb(ids))
-        cos, sin = self.rope(ids.shape[-1], x.device, x.dtype)
+    def _hidden_from_embeddings(self, inputs_embeds: Tensor) -> tuple[Tensor, Tensor]:
+        if inputs_embeds.ndim != 3 or inputs_embeds.shape[-1] != self.spec.d_model:
+            raise ValueError(f"inputs_embeds must have shape B,T,{self.spec.d_model}")
+        if not 0 < inputs_embeds.shape[1] <= self.spec.context_len:
+            raise ValueError(f"embedding sequence length must be in 1..{self.spec.context_len}")
+        if not inputs_embeds.is_floating_point():
+            raise ValueError("inputs_embeds must use a floating-point dtype")
+        x = self.drop(inputs_embeds)
+        cos, sin = self.rope(x.shape[1], x.device, x.dtype)
         balance = x.new_zeros((), dtype=torch.float32)
         for block in self.blocks:
             if self.gradient_checkpoint and self.training:
@@ -85,19 +89,33 @@ class TransformerLM(nn.Module):
             balance = balance + auxiliary
         return self.final_norm(x), balance / self.spec.n_layers
 
+    def _hidden(self, ids: Tensor) -> tuple[Tensor, Tensor]:
+        if ids.ndim != 2 or not 0 < ids.shape[-1] <= self.spec.context_len:
+            raise ValueError(f"expected nonempty B,T token ids with T <= context_len {self.spec.context_len}")
+        return self._hidden_from_embeddings(self.token_emb(ids))
+
     def hidden(self, ids: Tensor) -> Tensor:
         return self._hidden(ids)[0]
 
-    def forward(self, ids: Tensor, targets: Tensor | None = None,
-                loss_weights: Tensor | None = None) -> Tensor | tuple[Tensor, Tensor]:
-        h, balance = self._hidden(ids)
+    def forward_embeddings(
+        self,
+        inputs_embeds: Tensor,
+        targets: Tensor | None = None,
+        loss_weights: Tensor | None = None,
+    ) -> Tensor | tuple[Tensor, Tensor]:
+        """Run the shared Transformer over caller-projected modality/text embeddings."""
+        h, balance = self._hidden_from_embeddings(inputs_embeds)
         logits = self.lm_head(h)
         if targets is None:
             return logits
-        if targets.shape != ids.shape:
-            raise ValueError("targets must have the same B,T shape as ids")
-        losses = F.cross_entropy(logits.float().reshape(-1, self.spec.vocab_size),
-                                 targets.reshape(-1), ignore_index=-1, reduction="none").view_as(targets)
+        if targets.shape != inputs_embeds.shape[:2]:
+            raise ValueError("targets must have the same B,T shape as inputs_embeds")
+        losses = F.cross_entropy(
+            logits.float().reshape(-1, self.spec.vocab_size),
+            targets.reshape(-1),
+            ignore_index=-1,
+            reduction="none",
+        ).view_as(targets)
         weights = targets.ne(-1).to(losses.dtype)
         if loss_weights is not None:
             if loss_weights.shape != targets.shape:
@@ -109,6 +127,15 @@ class TransformerLM(nn.Module):
         if self.training:
             loss = loss + self.spec.router_aux_loss_coef * balance
         return logits, loss
+
+    def forward(
+        self,
+        ids: Tensor,
+        targets: Tensor | None = None,
+        loss_weights: Tensor | None = None,
+    ) -> Tensor | tuple[Tensor, Tensor]:
+        embeddings = self.token_emb(ids)
+        return self.forward_embeddings(embeddings, targets, loss_weights)
 
     @torch.no_grad()
     def forward_cached(self, ids: Tensor, cache: list[KVCache] | None = None) -> tuple[Tensor, list[KVCache]]:

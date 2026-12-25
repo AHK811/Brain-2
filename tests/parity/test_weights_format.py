@@ -176,10 +176,33 @@ def test_export_round_trips_every_tensor_by_name(exported) -> None:
 
 
 def test_f16_export_keeps_names_shapes_and_stays_representable(tmp_path: Path) -> None:
-    spec = load_model_spec()
+    # The full Brain-2 checkpoint is covered by the FP32 export fixture. Keep this
+    # dtype-conversion test compact so CI does not write another 1.2 GB checkpoint.
+    from dataclasses import replace
+
+    base = load_model_spec()
+    compact = replace(
+        base,
+        name="brainlab-format-test",
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        head_dim=16,
+        vocab_size=512,
+        context_len=128,
+        mlp_hidden=128,
+        n_experts=4,
+        experts_per_token=2,
+        residual_scale_layers=2,
+        param_budget=1,
+        param_tolerance=1.0,
+    )
+    spec = replace(compact, param_budget=compact.param_count, param_tolerance=0.0)
+    spec.validate()
     torch.manual_seed(0)
     model = TransformerLM(spec).eval()
-    path = tmp_path / f"{MODEL_NAME}-f16.safetensors"
+    path = tmp_path / "brainlab-format-test-f16.safetensors"
     save_model(model, path, dtype=torch.float16)
     half = load_file(str(path))
     assert set(half) == set(spec.tensor_shapes())
