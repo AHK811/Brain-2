@@ -11,6 +11,7 @@ from brainlab.train.multimodal import (
     MultimodalBatch,
     build_adapter_optimizer,
     evaluate,
+    _finite_metric,
     multimodal_train_step,
     parse_args,
     prepare_output_directory,
@@ -121,3 +122,72 @@ def test_training_output_path_rejects_existing_file(tmp_path) -> None:
     with pytest.raises(FileExistsError, match="not a directory"):
         prepare_output_directory(destination)
     assert destination.read_text(encoding="utf-8") == "preserve"
+
+
+
+def test_nonfinite_step_metrics_are_serializable() -> None:
+    import json
+
+    result = {
+        "loss": _finite_metric(float("nan")),
+        "grad_norm": _finite_metric(float("inf")),
+    }
+    assert result == {"loss": None, "grad_norm": None}
+    assert json.loads(json.dumps(result, allow_nan=False)) == result
+
+
+def test_validation_rejects_nonfinite_loss_and_restores_mode(smoke_spec) -> None:
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    model.train()
+    model.forward = lambda *args, **kwargs: (
+        torch.zeros((1, 1, smoke_spec.vocab_size)),
+        torch.tensor(float("nan")),
+    )
+    raw = {
+        "input_ids": torch.ones((1, 1), dtype=torch.long),
+        "targets": torch.ones((1, 1), dtype=torch.long),
+        "loss_weights": torch.ones((1, 1)),
+        "image_features": torch.randn(1, 2, 12),
+        "image_mask": torch.ones((1, 2), dtype=torch.bool),
+    }
+
+    class OneBatch:
+        def __iter__(self):
+            yield raw
+
+    with pytest.raises(RuntimeError, match="non-finite loss"):
+        evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)
+    assert model.training
+
+
+def test_evaluate_does_not_silently_cap_perplexity(smoke_spec) -> None:
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    model.forward = lambda *args, **kwargs: (
+        torch.zeros((1, 1, smoke_spec.vocab_size)),
+        torch.tensor(25.0),
+    )
+    raw = {
+        "input_ids": torch.ones((1, 1), dtype=torch.long),
+        "targets": torch.ones((1, 1), dtype=torch.long),
+        "loss_weights": torch.ones((1, 1)),
+        "image_features": torch.randn(1, 2, 12),
+        "image_mask": torch.ones((1, 2), dtype=torch.bool),
+    }
+
+    class OneBatch:
+        def __iter__(self):
+            yield raw
+
+    result = evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)
+    assert result["val_loss"] == 25.0
+    assert result["val_ppl"] == pytest.approx(math.exp(25.0))

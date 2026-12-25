@@ -99,6 +99,8 @@ def multimodal_train_step(
     ]
     if not parameters:
         optimizer.zero_grad(set_to_none=True)
+        if scaler is not None:
+            scaler.update()
         return MultimodalStepResult(float(loss.detach()), 0.0, True, "no trainable gradients")
     grad_norm = clip_grad_norm_(parameters, grad_clip)
     finite = bool(torch.isfinite(grad_norm)) and all(
@@ -137,6 +139,11 @@ def prepare_output_directory(path: Path) -> Path:
     return destination
 
 
+def _finite_metric(value: float) -> float | None:
+    """Make optional numerical diagnostics safe for strict JSON serialization."""
+    return float(value) if math.isfinite(value) else None
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
@@ -169,47 +176,56 @@ def evaluate(
     device: torch.device,
     max_batches: int,
     amp_dtype: torch.dtype | None = None,
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     if max_batches < 1:
         raise ValueError("max_batches must be positive")
+    was_training = model.training
     model.eval()
     loss_total = 0.0
     weight_total = 0.0
     batches = 0
-    for index, raw in enumerate(loader):
-        if index >= max_batches:
-            break
-        batch = _move_batch(raw, device)
-        context = (
-            torch.autocast(device_type=device.type, dtype=amp_dtype)
-            if amp_dtype is not None else nullcontext()
-        )
-        with context:
-            _, loss = model(
-                batch.input_ids,
-                batch.targets,
-                batch.loss_weights,
-                image_features=batch.image_features,
-                audio_features=batch.audio_features,
-                image_mask=batch.image_mask,
-                audio_mask=batch.audio_mask,
+    try:
+        for index, raw in enumerate(loader):
+            if index >= max_batches:
+                break
+            batch = _move_batch(raw, device)
+            context = (
+                torch.autocast(device_type=device.type, dtype=amp_dtype)
+                if amp_dtype is not None else nullcontext()
             )
-        weights = batch.targets.ne(-1).float()
-        if batch.loss_weights is not None:
-            weights = weights * batch.loss_weights
-        count = float(weights.sum().detach())
-        if count <= 0:
-            continue
-        loss_total += float(loss.detach().float()) * count
-        weight_total += count
-        batches += 1
-    model.train()
+            with context:
+                _, loss = model(
+                    batch.input_ids,
+                    batch.targets,
+                    batch.loss_weights,
+                    image_features=batch.image_features,
+                    audio_features=batch.audio_features,
+                    image_mask=batch.image_mask,
+                    audio_mask=batch.audio_mask,
+                )
+            if not bool(torch.isfinite(loss)):
+                raise RuntimeError(f"validation produced a non-finite loss at batch {index}")
+            weights = batch.targets.ne(-1).float()
+            if batch.loss_weights is not None:
+                weights = weights * batch.loss_weights
+            count = float(weights.sum().detach())
+            if count <= 0:
+                continue
+            loss_total += float(loss.detach().float()) * count
+            weight_total += count
+            batches += 1
+    finally:
+        model.train(was_training)
     if weight_total <= 0:
         raise RuntimeError("validation produced no labelled tokens")
     mean_loss = loss_total / weight_total
+    try:
+        perplexity: float | None = math.exp(mean_loss)
+    except OverflowError:
+        perplexity = None
     return {
         "val_loss": mean_loss,
-        "val_ppl": math.exp(min(mean_loss, 20.0)),
+        "val_ppl": perplexity,
         "val_tokens": weight_total,
         "val_batches": float(batches),
     }
@@ -467,8 +483,8 @@ def train(argv: Sequence[str] | None = None) -> int:
             record = {
                 "event": "train",
                 "step": successful_steps,
-                "loss": result.loss,
-                "grad_norm": result.grad_norm,
+                "loss": _finite_metric(result.loss),
+                "grad_norm": _finite_metric(result.grad_norm),
                 "skipped": result.skipped,
                 "reason": result.reason,
                 "learning_rate": optimizer.param_groups[0]["lr"],
