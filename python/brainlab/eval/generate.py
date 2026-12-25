@@ -143,7 +143,7 @@ def generate(
     if use_thought:
         requested_thought = budget.max_thought_tokens if budget.mode is not ReasoningMode.FAST else max_new - 2
         thought_limit = min(requested_thought, max_new - 2)
-        answer_limit = min(budget.max_answer_tokens, max_new - thought_limit - 1)
+        answer_limit = budget.max_answer_tokens
     else:
         thought_limit = 0
         answer_limit = max_new
@@ -224,6 +224,9 @@ def generate(
         closes_thought = in_thought and next_id == thought_end
         if closes_thought:
             in_thought = False
+            # Release unused thought budget to the answer, while respecting both
+            # the user-requested total generation cap and the mode's answer cap.
+            answer_limit = min(budget.max_answer_tokens, max_new - sampled)
         elif in_thought:
             thought_tokens += 1
         else:

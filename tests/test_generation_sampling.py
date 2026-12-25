@@ -104,6 +104,42 @@ def test_reasoning_budgets_have_explicit_caps() -> None:
     assert resolve_reasoning_budget("auto", difficulty_score=0.9).mode is ReasoningMode.DEEP
 
 
+class EarlyCloseModel(ScriptedModel):
+    def __call__(self, context: torch.Tensor) -> torch.Tensor:
+        ids = context[0].tolist()
+        thought_start = ids.index(TinyTokenizer.special_id("<|thought_start|>"))
+        thought_body = ids[thought_start + 1:]
+        should_close = (
+            TinyTokenizer.special_id("<|thought_end|>") not in thought_body
+            and thought_body.count(0) >= 3
+        )
+        logits = torch.zeros((1, context.shape[1], TinyTokenizer.vocab_size))
+        logits[:, :, TinyTokenizer.special_id("<|thought_end|>") if should_close else 0] = 10.0
+        return logits
+
+
+def test_early_thought_close_releases_remaining_budget_to_answer() -> None:
+    tokenizer = TinyTokenizer()
+    produced, stats = generate(
+        EarlyCloseModel(),
+        [1],
+        40,
+        0.0,
+        0,
+        1.0,
+        tokenizer.eos_id,
+        0,
+        torch.device("cpu"),
+        torch.float32,
+        tokenizer=tokenizer,
+        reasoning_mode="think",
+    )
+    assert stats["thought_tokens"] == 3
+    assert stats["answer_tokens"] == 36
+    assert stats["generated"] == 40
+    assert produced.count(tokenizer.special_id("<|thought_end|>")) == 1
+
+
 def test_reasoning_auto_requires_difficulty_score() -> None:
     with pytest.raises(ValueError, match="difficulty_score"):
         resolve_reasoning_budget("auto")
