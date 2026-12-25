@@ -57,6 +57,52 @@ class CausalSelfAttention(nn.Module):
         self.qkv = nn.Linear(d_model, d_model + 2 * self.kv_dim, bias=False)
         self.proj = nn.Linear(d_model, d_model, bias=False)
 
+    @torch.no_grad()
+    def head_diagnostics(self, x: Tensor, cos: Tensor, sin: Tensor) -> dict[str, Tensor]:
+        """Return per-head entropy and output contributions for offline analysis.
+
+        This diagnostic explicitly forms attention probabilities and is quadratic in
+        sequence length. Do not call it on the normal training or generation path.
+        """
+        if x.ndim != 3 or x.shape[-1] != self.qkv.in_features:
+            raise ValueError("x must have shape B,T,d_model")
+        batch, sequence, width = x.shape
+        if sequence < 1:
+            raise ValueError("diagnostics need at least one token")
+        q, k, v = self.qkv(x).split((width, self.kv_dim, self.kv_dim), dim=-1)
+        q = q.view(batch, sequence, self.n_heads, self.head_dim).transpose(1, 2)
+        k = k.view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = v.view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        cos, sin = cos.to(q.dtype), sin.to(q.dtype)
+        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+        repeat = self.n_heads // self.n_kv_heads
+        k = k.repeat_interleave(repeat, dim=1).float()
+        v = v.repeat_interleave(repeat, dim=1).float()
+        scores = torch.matmul(q.float(), k.transpose(-2, -1)) * self.scale
+        causal = torch.ones(sequence, sequence, dtype=torch.bool, device=x.device).triu(1)
+        probabilities = scores.masked_fill(causal, float("-inf")).softmax(dim=-1)
+        entropy = -(
+            probabilities * probabilities.clamp_min(torch.finfo(probabilities.dtype).tiny).log()
+        ).sum(dim=-1).mean(dim=(0, 2))
+        values = torch.matmul(probabilities, v)
+        value_rms = values.square().mean(dim=(0, 2, 3)).sqrt()
+        contributions = []
+        for head in range(self.n_heads):
+            start = head * self.head_dim
+            stop = start + self.head_dim
+            projected = F.linear(values[:, head], self.proj.weight[:, start:stop].float())
+            contributions.append(projected.square().mean().sqrt())
+        contribution_rms = torch.stack(contributions)
+        contribution_share = contribution_rms / contribution_rms.sum().clamp_min(
+            torch.finfo(contribution_rms.dtype).tiny
+        )
+        return {
+            "attention_entropy": entropy,
+            "head_value_rms": value_rms,
+            "projection_contribution_rms": contribution_rms,
+            "projection_contribution_share": contribution_share,
+        }
+
     def forward(self, x: Tensor, cos: Tensor, sin: Tensor, cache: KVCache | None = None) -> tuple[Tensor, KVCache]:
         b, t, d = x.shape
         q, k, v = self.qkv(x).split((d, self.kv_dim, self.kv_dim), dim=-1)
