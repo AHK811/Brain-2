@@ -34,7 +34,7 @@ Example audio record:
 {"id":"speech-0001","split":"train","input_ids":[101,202,303],"targets":[202,303,404],"source":{"dataset":"licensed-speech-v1","license":"CC-BY-4.0","source_id":"speaker-session-42"},"audio_path":"audio/speech-0001.wav"}
 ```
 
-Token IDs must already use the exact tokenizer associated with the base model. Do not put raw image/audio bytes in the packed `uint16` text-token shards.
+Token IDs must already use the exact tokenizer associated with the base model. Every record must include at least one target other than `-1` with a positive loss weight; a record without supervised tokens is rejected. Do not put raw image/audio bytes in the packed `uint16` text-token shards.
 
 ## 2. Feature manifest
 

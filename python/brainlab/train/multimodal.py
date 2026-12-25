@@ -70,8 +70,19 @@ def multimodal_train_step(
     """One optimizer step; media-prefix positions carry no language-model labels."""
     if not math.isfinite(grad_clip) or grad_clip <= 0:
         raise ValueError("grad_clip must be finite and positive")
-    model.train()
     optimizer.zero_grad(set_to_none=True)
+    if batch.targets.shape != batch.input_ids.shape:
+        raise ValueError("targets must have the same shape as input_ids")
+    supervised = batch.targets.ne(-1)
+    if batch.loss_weights is not None:
+        if batch.loss_weights.shape != batch.targets.shape:
+            raise ValueError("loss_weights must have the same shape as targets")
+        if not torch.isfinite(batch.loss_weights).all() or (batch.loss_weights < 0).any():
+            raise ValueError("loss_weights must be finite and non-negative")
+        supervised = supervised & batch.loss_weights.gt(0)
+    if not bool(supervised.any()):
+        return MultimodalStepResult(0.0, 0.0, True, "no supervised tokens")
+    model.train()
     context = (
         torch.autocast(device_type=batch.input_ids.device.type, dtype=amp_dtype)
         if amp_dtype is not None else nullcontext()

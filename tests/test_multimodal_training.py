@@ -256,3 +256,25 @@ def test_adapter_save_refuses_unfrozen_backbone(smoke_spec, tmp_path) -> None:
             audio_feature_dim=None,
             encoder_header={"vision_model": "fixture/siglip", "audio_model": None},
         )
+
+
+def test_empty_supervision_skips_without_applying_adamw_decay(smoke_spec) -> None:
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    model.freeze_backbone()
+    optimizer = build_adapter_optimizer(model, learning_rate=1e-3, weight_decay=0.5)
+    before = model.vision_adapter.input_projection.weight.detach().clone()
+    batch = MultimodalBatch(
+        input_ids=torch.randint(0, smoke_spec.vocab_size, (1, 4)),
+        targets=torch.full((1, 4), -1, dtype=torch.long),
+        image_features=torch.randn(1, 5, 12),
+        loss_weights=torch.zeros(1, 4),
+    )
+    result = multimodal_train_step(model, batch, optimizer)
+    assert result.skipped
+    assert result.reason == "no supervised tokens"
+    assert torch.equal(before, model.vision_adapter.input_projection.weight)

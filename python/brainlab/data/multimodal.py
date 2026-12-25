@@ -136,6 +136,13 @@ class MultimodalFeatureDataset(Dataset):
             )
         ):
             raise ValueError(f"manifest line {line_number}: loss_weights must be finite, non-negative and aligned")
+        if not any(
+            target != -1 and (weights is None or float(weights[index]) > 0)
+            for index, target in enumerate(targets)
+        ):
+            raise ValueError(
+                f"manifest line {line_number}: each record needs at least one positively weighted target"
+            )
         source = record["source"]
         if not isinstance(source, dict) or any(
             not isinstance(source.get(key), str) or not source[key]

@@ -92,3 +92,15 @@ def test_collate_refuses_mixed_modality_sets() -> None:
     }
     with pytest.raises(ValueError, match="share the same modalities"):
         collate_multimodal([base, text_audio], pad_token_id=0)
+
+
+def test_multimodal_manifest_rejects_records_without_positive_supervision(tmp_path: Path) -> None:
+    _write_dataset(tmp_path)
+    path = tmp_path / "manifest.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[1])
+    row["targets"] = [-1, -1, -1]
+    path.write_text(lines[0] + "\n" + json.dumps(row) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="positively weighted target"):
+        MultimodalFeatureDataset(tmp_path)
+
