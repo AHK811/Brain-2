@@ -1,7 +1,7 @@
 # Brain-2 Multimodal Architecture and Training Research Plan
 
 **Research snapshot:** 25 December 2026  
-**Status:** research and proposed implementation sequence; no multimodal model weights or capabilities are claimed by this document.  
+**Status:** architecture rationale and staged implementation plan. The original baseline audit below is historical; current code status and verification are summarized in the repository README. No trained multimodal weights or validated multimodal capabilities are claimed by this document.  
 **Repository:** `AHK811/Brain-LAB-`
 
 ## Executive decision
@@ -61,7 +61,7 @@ The active `spec/model_config.toml` selects `brain2_moe_640m`:
 | Expert MLP | SwiGLU, hidden width 1,344 |
 | Compute / master precision | FP16 autocast / FP32 |
 
-The current model is still a **text-token model**. `python/brainlab/model/gpt.py` accepts token IDs, looks up token embeddings, runs the Transformer, and produces language logits. It does not yet encode images or audio.
+The base Brain-2 checkpoint remains a **text-token model**: it does not encode raw images or audio itself. The current optional Python path adds `forward_embeddings`, image/audio feature resamplers, and a multimodal wrapper around the unchanged language backbone. Frozen SigLIP 2 and Whisper encoders can precompute media features, but no trained Brain multimodal adapter weights are shipped.
 
 The active attention implementation in `python/brainlab/model/layers.py` already has useful foundations: fused QKV projection, grouped-query attention, RoPE, and PyTorch scaled-dot-product attention. Keep these as the reference until measured ablations prove a better design.
 
@@ -72,7 +72,7 @@ The current MoE implementation dispatches selected token rows through a Python l
 - `spec/tokenizer_spec.md` already reserves image boundary tokens, as well as thought and tool/chat control tokens. It does not define an audio-token protocol.
 - `python/brainlab/train/objective.py` already supports thought-span weighting.
 - `python/brainlab/data/sft.py` currently accepts typed `text` and `thought` assistant content. It does not accept media references or image/audio feature records.
-- The model forward path has no `inputs_embeds` or multimodal segment interface.
+- At the time of the original baseline audit, the model forward path had no `inputs_embeds` or multimodal segment interface. The implementation now has a Python embedding-forward path and projected-media adapters, plus Rust/C++ assembly APIs for already projected hidden-space features.
 - The notebook `notebooks/kaggle_train.ipynb` still labels itself Brain-1 and sets `REPO_URL = https://github.com/AHK811/Brain-1.git`. This must be corrected before it can be considered a Brain-2 training entry point.
 - The notebook defaults to synthetic data and a char-level fallback when no trained tokenizer is provided. Those are smoke-test settings, not a real Brain-2 training recipe.
 

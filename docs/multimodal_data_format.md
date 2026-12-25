@@ -71,7 +71,7 @@ brainlab-train-multimodal \
   --device cuda --amp
 ```
 
-The trainer freezes the language backbone, updates the configured modality adapters, reports held-out validation loss/perplexity, uses warm-up plus cosine learning-rate decay, and saves `adapter-best.safetensors`, `adapter-final.safetensors`, and periodic adapter checkpoints. Adapter metadata binds the adapter to the exact base checkpoint hash, data-manifest hash, encoder model IDs, feature dimensions, and media-token count.
+The trainer freezes the language backbone, updates the configured modality adapters, reports held-out validation loss/perplexity, uses warm-up plus cosine learning-rate decay, and saves `adapter-best.safetensors`, `adapter-final.safetensors`, and periodic adapter checkpoints. The `brainlab-multimodal-adapter-v2` bundle binds the adapter to the exact base checkpoint hash, data-manifest hash, encoder model IDs, feature dimensions, media-token count, and adapter attention-head count. Loading requires callers to specify the expected encoder IDs, and the save path refuses to label an unfrozen backbone as frozen.
 
 This first trainer does not yet implement optimizer/RNG checkpoint resume. Do not interpret a successful adapter-training run as evidence that a complete vision or speech assistant has been trained; evaluate each modality and text/code regression separately.
 

@@ -267,12 +267,14 @@ def load_multimodal_adapter(
         raise ValueError("expected_base_sha256 must be a lowercase SHA-256 hex digest")
     with safe_open(str(destination), framework="pt", device="cpu") as handle:
         metadata = dict(handle.metadata() or {})
-    if metadata.get("brainlab.adapter_format") != "brainlab-multimodal-adapter-v1":
+    if metadata.get("brainlab.adapter_format") != "brainlab-multimodal-adapter-v2":
         raise ValueError("unsupported Brain multimodal adapter format")
     if metadata.get("brainlab.base_model_sha256") != expected_base_sha256:
         raise ValueError("adapter was trained for a different base-model checkpoint")
     if metadata.get("brainlab.base_model_name") != model.backbone.spec.name:
         raise ValueError("adapter base-model name differs from the loaded backbone")
+    if metadata.get("brainlab.backbone_frozen") != "true":
+        raise ValueError("adapter bundle was not saved with a frozen language backbone")
     configured = {
         "vision": model.vision_adapter,
         "audio": model.audio_adapter,

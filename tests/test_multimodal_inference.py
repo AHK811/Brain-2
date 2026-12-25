@@ -44,7 +44,7 @@ def test_adapter_loader_checks_base_hash_and_restores_adapter_weights(smoke_spec
         if name.startswith(("vision_adapter.", "audio_adapter."))
     }
     metadata = {
-        "brainlab.adapter_format": "brainlab-multimodal-adapter-v1",
+        "brainlab.adapter_format": "brainlab-multimodal-adapter-v2",
         "brainlab.base_model_sha256": "a" * 64,
         "brainlab.base_model_name": smoke_spec.name,
         "brainlab.dataset_manifest_sha256": "b" * 64,

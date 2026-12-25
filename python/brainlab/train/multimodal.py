@@ -244,6 +244,8 @@ def _save_adapter(
     encoder_header: dict,
     validation_loss: float | None = None,
 ) -> None:
+    if any(parameter.requires_grad for parameter in model.backbone.parameters()):
+        raise ValueError("adapter checkpoint save requires a frozen language backbone")
     state = {
         name: value.detach().cpu().contiguous()
         for name, value in model.state_dict().items()
@@ -263,7 +265,7 @@ def _save_adapter(
     if audio_feature_dim is not None and not encoder_header.get("audio_model"):
         raise ValueError("audio encoder ID is required in the adapter training manifest")
     metadata = {
-        "brainlab.adapter_format": "brainlab-multimodal-adapter-v1",
+        "brainlab.adapter_format": "brainlab-multimodal-adapter-v2",
         "brainlab.adapter_heads": str(next(iter(adapter_heads))),
         "brainlab.base_model_sha256": base_sha256,
         "brainlab.base_model_name": model.backbone.spec.name,

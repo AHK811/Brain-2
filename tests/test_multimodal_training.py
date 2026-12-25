@@ -12,6 +12,7 @@ from brainlab.train.multimodal import (
     build_adapter_optimizer,
     evaluate,
     _finite_metric,
+    _save_adapter,
     multimodal_train_step,
     parse_args,
     prepare_output_directory,
@@ -191,3 +192,67 @@ def test_evaluate_does_not_silently_cap_perplexity(smoke_spec) -> None:
     result = evaluate(model, OneBatch(), device=torch.device("cpu"), max_batches=1)
     assert result["val_loss"] == 25.0
     assert result["val_ppl"] == pytest.approx(math.exp(25.0))
+
+
+def test_adapter_save_binds_encoder_and_attention_metadata(smoke_spec, tmp_path) -> None:
+    from brainlab.model.multimodal import load_multimodal_adapter
+
+    source = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    source.freeze_backbone()
+    path = tmp_path / "adapter.safetensors"
+    _save_adapter(
+        source,
+        path,
+        step=5,
+        base_sha256="a" * 64,
+        data_sha256="b" * 64,
+        media_tokens=2,
+        vision_feature_dim=12,
+        audio_feature_dim=None,
+        encoder_header={"vision_model": "fixture/siglip", "audio_model": None},
+        validation_loss=1.25,
+    )
+    target = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    metadata = load_multimodal_adapter(
+        target,
+        path,
+        expected_base_sha256="a" * 64,
+        expected_vision_encoder="fixture/siglip",
+    )
+    assert metadata["brainlab.adapter_format"] == "brainlab-multimodal-adapter-v2"
+    assert metadata["brainlab.adapter_heads"] == "4"
+    assert metadata["brainlab.vision_encoder"] == "fixture/siglip"
+    assert metadata["brainlab.backbone_frozen"] == "true"
+
+
+def test_adapter_save_refuses_unfrozen_backbone(smoke_spec, tmp_path) -> None:
+    import pytest
+
+    model = BrainMultimodalLM(
+        TransformerLM(smoke_spec),
+        vision_feature_dim=12,
+        media_tokens=2,
+        adapter_heads=4,
+    )
+    with pytest.raises(ValueError, match="requires a frozen language backbone"):
+        _save_adapter(
+            model,
+            tmp_path / "adapter.safetensors",
+            step=1,
+            base_sha256="a" * 64,
+            data_sha256="b" * 64,
+            media_tokens=2,
+            vision_feature_dim=12,
+            audio_feature_dim=None,
+            encoder_header={"vision_model": "fixture/siglip", "audio_model": None},
+        )

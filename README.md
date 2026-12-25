@@ -175,7 +175,7 @@ brainlab-generate --model dist/brain2/model.safetensors \
 brainlab-tts --text "Brain two is ready." --out speech.wav
 ```
 
-The encoder/preprocessor and adapter-training commands preserve feature hashes and base-checkpoint provenance. The adapter trainer requires both train and validation splits and writes adapter-only checkpoints; it does not modify the base language-model weights. Its first version does not yet save optimizer/RNG state for interrupted-run resume. The media-conditioned Python generation wrapper currently recomputes the full multimodal prefix each decoding step; the text-only model has the optimized KV-cache path.
+The encoder/preprocessor and adapter-training commands preserve feature hashes and base-checkpoint provenance. The adapter trainer requires both train and validation splits and writes adapter-only checkpoints; it does not modify the base language-model weights. Adapter bundle v2 also records adapter head count and requires exact expected encoder IDs at load time. Its first version does not yet save optimizer/RNG state for interrupted-run resume. The media-conditioned Python generation wrapper currently recomputes the full multimodal prefix each decoding step; the text-only model has the optimized KV-cache path.
 
 ## Repository structure
 
