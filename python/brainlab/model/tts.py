@@ -16,9 +16,11 @@ class SpeechOutput:
 class KokoroSpeechOutput:
     """Optional English TTS renderer; separate from Brain-2's learned Thinker."""
 
-    def __init__(self, *, lang_code: str = "a", voice: str = "af_bella", pipeline=None) -> None:
+    def __init__(self, *, lang_code: str = "a", voice: str | None = None, pipeline=None) -> None:
         if lang_code not in {"a", "b"}:
             raise ValueError("initial Kokoro integration supports American or British English only")
+        if voice is None:
+            voice = "af_bella" if lang_code == "a" else "bf_emma"
         if not voice:
             raise ValueError("voice must be non-empty")
         if pipeline is None:
@@ -78,7 +80,7 @@ def main(argv=None) -> int:
     parser.add_argument("--text", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--lang-code", choices=("a", "b"), default="a")
-    parser.add_argument("--voice", default="af_bella")
+    parser.add_argument("--voice", default=None)
     parser.add_argument("--speed", type=float, default=1.0)
     args = parser.parse_args(argv)
     backend = KokoroSpeechOutput(lang_code=args.lang_code, voice=args.voice)

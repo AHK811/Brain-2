@@ -203,7 +203,12 @@ class BrainMultimodalLM(nn.Module):
                 raise ValueError("image features supplied but no vision adapter was configured")
             if image_features.shape[0] != input_ids.shape[0]:
                 raise ValueError("image and text batch sizes differ")
-            prefix.append(self.vision_adapter(image_features, image_mask).to(text_embeddings.dtype))
+            vision_features = image_features.to(
+                device=text_embeddings.device,
+                dtype=self.vision_adapter.input_projection.weight.dtype,
+            )
+            vision_mask = None if image_mask is None else image_mask.to(device=text_embeddings.device)
+            prefix.append(self.vision_adapter(vision_features, vision_mask).to(text_embeddings.dtype))
         elif image_mask is not None:
             raise ValueError("image_mask supplied without image_features")
         if audio_features is not None:
@@ -211,7 +216,12 @@ class BrainMultimodalLM(nn.Module):
                 raise ValueError("audio features supplied but no audio adapter was configured")
             if audio_features.shape[0] != input_ids.shape[0]:
                 raise ValueError("audio and text batch sizes differ")
-            prefix.append(self.audio_adapter(audio_features, audio_mask).to(text_embeddings.dtype))
+            acoustic_features = audio_features.to(
+                device=text_embeddings.device,
+                dtype=self.audio_adapter.input_projection.weight.dtype,
+            )
+            acoustic_mask = None if audio_mask is None else audio_mask.to(device=text_embeddings.device)
+            prefix.append(self.audio_adapter(acoustic_features, acoustic_mask).to(text_embeddings.dtype))
         elif audio_mask is not None:
             raise ValueError("audio_mask supplied without audio_features")
         embeddings = torch.cat([*prefix, text_embeddings], dim=1) if prefix else text_embeddings
