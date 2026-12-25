@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from brainlab.eval.generate import generate, keep_top_k, keep_top_p
+from brainlab.eval.constraints import RegexConstraint
 from brainlab.model.reasoning import ReasoningMode, resolve_reasoning_budget
 
 MIXED = torch.tensor([[5.0, 4.0, 3.0, 2.0, 1.0, 0.0, -1.0, -2.0]])
@@ -138,6 +139,48 @@ def test_early_thought_close_releases_remaining_budget_to_answer() -> None:
     assert stats["answer_tokens"] == 36
     assert stats["generated"] == 40
     assert produced.count(tokenizer.special_id("<|thought_end|>")) == 1
+
+
+class ConstrainedThinkModel(ScriptedModel):
+    def __call__(self, context: torch.Tensor) -> torch.Tensor:
+        ids = context[0].tolist()
+        start = TinyTokenizer.special_id("<|thought_start|>")
+        end = TinyTokenizer.special_id("<|thought_end|>")
+        start_index = ids.index(start)
+        thought = ids[start_index + 1:]
+        if end not in thought:
+            should_close = thought.count(0) >= 3
+            next_id = end if should_close else 0
+        else:
+            answer = ids[ids.index(end) + 1:]
+            next_id = 2 if answer.count(1) >= 1 else 1
+        logits = torch.zeros((1, context.shape[1], TinyTokenizer.vocab_size))
+        logits[:, :, next_id] = 10.0
+        return logits
+
+
+def test_regex_constraint_applies_to_answer_not_thought() -> None:
+    tokenizer = TinyTokenizer()
+    produced, stats = generate(
+        ConstrainedThinkModel(),
+        [1],
+        40,
+        0.0,
+        0,
+        1.0,
+        tokenizer.eos_id,
+        0,
+        torch.device("cpu"),
+        torch.float32,
+        tokenizer=tokenizer,
+        constraint=RegexConstraint("b+"),
+        reasoning_mode="think",
+    )
+    assert stats["thought_tokens"] == 3
+    assert stats["answer_tokens"] == 1
+    assert stats["constraint_complete"] is True
+    assert produced.count(tokenizer.special_id("<|thought_end|>")) == 1
+    assert produced[-1] == 1
 
 
 def test_reasoning_auto_requires_difficulty_score() -> None:

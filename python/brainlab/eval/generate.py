@@ -195,7 +195,9 @@ def generate(
             for token in forbidden:
                 if 0 <= token < logits.shape[-1]:
                     allowed[:, token] = False
-            active = call_grammar if call_grammar is not None else grammar
+            # Constrained output grammar applies to the answer phase, not the
+            # model's internal thought span. Tool-call grammar remains independent.
+            active = call_grammar if call_grammar is not None else (None if in_thought else grammar)
             if active is not None:
                 for token in range(min(tokenizer.vocab_size, logits.shape[-1])):
                     if token not in forbidden and not active.allows(tokenizer.token_bytes[token]):
@@ -212,7 +214,12 @@ def generate(
                 elif grammar is None or grammar.complete:
                     if 0 <= eos_id < logits.shape[-1]:
                         allowed[:, eos_id] = True
-                if runner is not None and runner.calls < runner.max_calls and step + 3 < max_new:
+                if (
+                    not in_thought
+                    and runner is not None
+                    and runner.calls < runner.max_calls
+                    and step + 3 < max_new
+                ):
                     allowed[:, controls["call_start"]] = True
         next_id = sample_token(logits, allowed, temperature, top_k, top_p, generator)
         if next_id == eos_id:
@@ -246,7 +253,7 @@ def generate(
             call_grammar = None
         elif call_grammar is not None:
             call_grammar.advance(tokenizer.token_bytes[next_id])
-        elif grammar is not None and not closes_thought:
+        elif grammar is not None and not closes_thought and not in_thought:
             grammar.advance(tokenizer.token_bytes[next_id])
     if call_grammar is not None:
         raise GenerationError(f"{finish_reason} limit left an incomplete tool call")
