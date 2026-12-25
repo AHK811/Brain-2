@@ -3,6 +3,10 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from brainlab.spec.config import ModelSpec
 
 ITEMSIZE = {"fp32": 4, "fp16": 2, "bf16": 2}
 OP_NAMES = ("rmsnorm", "softmax", "attention", "matmul", "forward")
@@ -38,6 +42,7 @@ class Workload:
     seed: int = 1234
     params: int = 0
     vocab: int = 0
+    model: object | None = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
     def key(self) -> str:
@@ -91,10 +96,10 @@ class Workload:
             return {"logits": (self.dims[0], self.dims[1], v)}
         raise ValueError(f"unknown op {self.op}")
 
-    def with_model(self, params: int, vocab: int) -> Workload:
+    def with_model(self, spec: "ModelSpec") -> Workload:
         if self.op != "forward":
             return self
-        return dataclasses.replace(self, params=params, vocab=vocab)
+        return dataclasses.replace(self, params=spec.forward_matmul_param_count, vocab=spec.vocab_size, model=spec)
 
     @property
     def traffic_bytes(self) -> int:
@@ -112,7 +117,11 @@ class Workload:
             batch, heads, seq, hd = self.dims
             return 4 * batch * heads * seq * hd * it
         batch, seq = self.dims
-        return (self.params + batch * seq * self.vocab) * it
+        if self.model is None:
+            raise ValueError("forward workload traffic needs the model spec")
+        rows = batch * seq
+        weights = self.model.active_param_count
+        return (weights + rows * (self.vocab + 2 * self.model.d_model)) * it
 
     @property
     def flops(self) -> float:
@@ -128,7 +137,12 @@ class Workload:
         if self.op == "attention":
             batch, heads, seq, hd = self.dims
             return 2.0 * batch * heads * seq * (seq + 1) * hd
-        return 2.0 * self.params * self.dims[0] * self.dims[1]
+        batch, seq = self.dims
+        if self.model is None:
+            raise ValueError("forward workload flops needs the model spec")
+        linear = 2.0 * self.params * seq
+        content = 2.0 * self.model.n_layers * self.model.n_heads * self.model.head_dim * seq * (seq + 1)
+        return batch * (linear + content)
 
     @property
     def is_memory_bound(self) -> bool:

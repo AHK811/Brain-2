@@ -24,6 +24,31 @@ def test_golden_index_lists_every_selected_workload(golden_index: dict, golden_d
         assert (golden_dir / workload.golden_file).is_file()
 
 
+def test_every_record_names_the_attention_configuration(golden_index: dict) -> None:
+    from brainlab.spec.config import load_model_spec
+    from tests.conftest import get_workload
+
+    spec = load_model_spec()
+    attention = f"{spec.n_heads}q/{spec.n_kv_heads}kv/hd{spec.head_dim}"
+    experts = f"top{spec.experts_per_token}-of-{spec.n_experts}"
+    forwards = [record for record in golden_index["workloads"] if record["brainlab.op"] == "forward"]
+    assert forwards, "the index holds no forward workload, so model parity is unproven"
+    for record in golden_index["workloads"]:
+        assert record["brainlab.attention"] == attention, record["brainlab.key"]
+        assert record["brainlab.experts"] == experts, record["brainlab.key"]
+        assert record["brainlab.model_name"] == spec.name
+        assert record["brainlab.params_stored"] == str(spec.param_count)
+        assert record["brainlab.params_active"] == str(spec.active_param_count)
+        assert record["brainlab.params_matmul"] == str(spec.forward_matmul_param_count)
+        assert float(record["brainlab.flops"]) == get_workload(record["brainlab.key"]).with_model(spec).flops, (
+            f"{record['brainlab.key']} records a FLOP count the current formula does not produce"
+        )
+    for record in forwards:
+        definition = record["brainlab.flops_definition"]
+        assert "forward-only" in definition and "MAC counts as 2 FLOPs" in definition
+        assert "no backward" in definition and "all" in definition
+
+
 def test_reference_rmsnorm_matches_float64_math(golden_dir: Path) -> None:
     for key in workload_keys("rmsnorm", "fp32"):
         from tests.conftest import get_workload

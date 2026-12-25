@@ -87,6 +87,18 @@ class ModelSpec:
             per_layer += self.n_experts * d
         return embeddings + self.n_layers * per_layer + d
 
+    @property
+    def forward_matmul_param_count(self) -> int:
+        d, h = self.d_model, self.mlp_hidden
+        per_layer = self.qkv_out * d + d * d + 3 * self.experts_per_token * h * d
+        if self.n_experts > 1:
+            per_layer += self.n_experts * d
+        return self.n_layers * per_layer + self.vocab_size * d
+
+    @property
+    def estimated_active_weight_bytes(self) -> int:
+        return self.active_param_count * 4
+
     def tensor_shapes(self) -> dict[str, tuple[int, ...]]:
         d, h, v = self.d_model, self.mlp_hidden, self.vocab_size
         shapes = {"token_emb.weight": (v, d), "final_norm.weight": (d,)}

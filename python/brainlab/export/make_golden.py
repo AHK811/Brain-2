@@ -107,7 +107,7 @@ def build(
 def workload_meta(workload: Workload, spec: ModelSpec, out_name: str) -> dict[str, str]:
     shapes = {k: "x".join(str(d) for d in v) for k, v in workload.operand_shapes().items()}
     shapes[out_name] = "x".join(str(d) for d in workload.output_shapes(spec.vocab_size)[out_name])
-    return {
+    meta = {
         "brainlab.op": workload.op,
         "brainlab.dtype": workload.dtype,
         "brainlab.key": workload.key,
@@ -119,7 +119,23 @@ def workload_meta(workload: Workload, spec: ModelSpec, out_name: str) -> dict[st
         "brainlab.rel_l2": repr(workload.tol.rel_l2),
         "brainlab.traffic_bytes": str(workload.traffic_bytes),
         "brainlab.flops": repr(workload.flops),
+        "brainlab.model_name": spec.name,
+        "brainlab.attention": f"{spec.n_heads}q/{spec.n_kv_heads}kv/hd{spec.head_dim}",
+        "brainlab.experts": f"top{spec.experts_per_token}-of-{spec.n_experts}",
+        "brainlab.params_stored": str(spec.param_count),
+        "brainlab.params_active": str(spec.active_param_count),
+        "brainlab.params_matmul": str(spec.forward_matmul_param_count),
     }
+    if workload.op == "forward":
+        batch, seq = workload.dims
+        meta["brainlab.flops_definition"] = (
+            f"forward-only, no backward; logits for all {batch}x{seq} positions; MAC counts as 2 FLOPs; "
+            f"causal triangle over seq={seq}; {spec.experts_per_token}-of-{spec.n_experts} experts routed; "
+            f"linear={2 * spec.forward_matmul_param_count} FLOPs/token from "
+            f"{spec.forward_matmul_param_count} matmul-executed parameters; "
+            f"attention content={2 * spec.n_layers * spec.n_heads * spec.head_dim * (seq + 1)} FLOPs/token"
+        )
+    return meta
 
 
 def raw_dir(out_dir: Path, workload: Workload) -> Path:
@@ -155,13 +171,14 @@ def build_all(
         if seed is not None:
             workload = workload.with_seed(seed)
         if workload.op == "forward":
-            workload = workload.with_model(spec.active_param_count, spec.vocab_size)
+            workload = workload.with_model(spec)
         records.append(build(workload, index, out_dir, spec, model, write_raw))
 
     index_doc = {
         "spec": spec.to_dict(),
         "param_count": spec.param_count,
         "active_param_count": spec.active_param_count,
+        "forward_matmul_param_count": spec.forward_matmul_param_count,
         "model_file": MODEL_FILE if with_model else None,
         "producer": {
             "torch": torch.__version__,

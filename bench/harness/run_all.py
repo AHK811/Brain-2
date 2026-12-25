@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from collections.abc import Iterable, Sequence
@@ -19,6 +20,7 @@ from brainlab.export.raw_io import NP_DTYPE
 from brainlab.model.gpt import TransformerLM
 from brainlab.spec.config import load_model_spec, repo_root
 from brainlab.spec.workloads import Workload, select
+from brainlab.train.train import git_state
 from brainlab.util import configure_stdout, write_json
 
 SCHEMA = 1
@@ -47,6 +49,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tag", default="")
     parser.add_argument("--list-backends", action="store_true")
     parser.add_argument("--fail-on-parity", action="store_true")
+    parser.add_argument("--partial", action="store_true", help="accept an incomplete parity run")
+    parser.add_argument("--require-full-parity", action="store_true",
+                        help="fail unless every required op was measured with no backend excluded")
     parser.add_argument("--timeout", type=int, default=900)
     return parser.parse_args(argv)
 
@@ -365,6 +370,38 @@ def selected_workloads(args: argparse.Namespace) -> tuple[Workload, ...]:
     return select(args.ops, args.dtypes)
 
 
+REQUIRED_OPS = ("rmsnorm", "softmax", "attention", "matmul", "forward")
+
+
+def parity_verdict(rows: list[dict[str, Any]], selected_ops: set[str],
+                   excluded_backends: Sequence[str] = ()) -> dict[str, Any]:
+    ok = [row for row in rows if row.get("status") == "ok"]
+    measured = sorted({row["op"] for row in ok})
+    missing = sorted((set(REQUIRED_OPS) & selected_ops) - set(measured))
+    excluded = sorted(set(excluded_backends or ()))
+    statuses: dict[str, int] = {}
+    for row in rows:
+        key = str(row.get("status"))
+        statuses[key] = statuses.get(key, 0) + 1
+    return {
+        "workloads_measured": len({row.get("key") for row in ok}),
+        "ops_selected": sorted(selected_ops),
+        "ops_measured": measured,
+        "ops_missing": missing,
+        "backends_measured": sorted({row["backend"] for row in ok}),
+        "backends_excluded": excluded,
+        "max_abs_err": max((row["max_abs_err"] for row in ok if row.get("max_abs_err") is not None), default=None),
+        "max_rel_l2_err": max((row["rel_l2_err"] for row in ok if row.get("rel_l2_err") is not None), default=None),
+        "worst_over_budget": max((row["worst_element_over_budget"] for row in ok
+                                  if row.get("worst_element_over_budget") is not None), default=None),
+        "parity_failures": sum(1 for row in ok if not row.get("parity_pass")),
+        "statuses": statuses,
+        "complete": bool(ok) and not missing,
+        "scope": "full" if set(REQUIRED_OPS) <= selected_ops else "subset",
+        "full_parity": set(REQUIRED_OPS) <= selected_ops and not excluded and not missing and bool(ok),
+    }
+
+
 def shown(value: float | None, default: float) -> float:
     return default if value is None else float(value)
 
@@ -432,7 +469,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     spec = load_model_spec()
     model, model_path = model_for(device, root, golden_dir)
 
-    workloads = tuple(workload.with_model(spec.active_param_count, spec.vocab_size) for workload in selected)
+    workloads = tuple(workload.with_model(spec) for workload in selected)
     print(f"device={device} {device_name} peak={peak_value.value} GB/s ({peak_value.source}) threads={threads}")
     print(f"workloads={len(workloads)} backends={len(registry)} golden={golden_dir}")
 
@@ -527,13 +564,40 @@ def main(argv: Iterable[str] | None = None) -> int:
             "golden_dir": str(golden_dir),
         },
         "rows": rows,
+        "provenance": {
+            "git": git_state(),
+            "spec_sha256": hashlib.sha256(json.dumps(spec.to_dict(), sort_keys=True).encode("utf-8")).hexdigest(),
+            "golden_index_sha256": (
+                hashlib.sha256((golden_dir / "index.json").read_bytes()).hexdigest()
+                if (golden_dir / "index.json").is_file() else None
+            ),
+            "workloads_selected": len(workloads),
+            "device": device_name,
+            "threads": threads,
+            "excluded_backends": list(args.exclude or []),
+        },
     }
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     slug = "-".join(args.ops)
     path = out_dir / f"{stamp}_{slug}.json"
+    verdict = parity_verdict(rows, {workload.op for workload in workloads}, args.exclude)
+    document["verdict"] = verdict
     write_json(path, document)
     failures = [row for row in rows if row.get("status") == "ok" and not row.get("parity_pass")]
-    print(f"\nwrote {path}  rows={len(rows)}  parity_failures={len(failures)}")
+    keys_measured = {row.get("key") for row in rows if row.get("status") == "ok"}
+    unmeasured = [workload.key for workload in workloads if workload.key not in keys_measured]
+    print(f"\nwrote {path}  rows={len(rows)}  parity_failures={len(failures)}  "
+          f"ops_measured={verdict['ops_measured']}  parity={'full' if verdict['full_parity'] else 'PARTIAL'}")
+    if unmeasured:
+        print(f"FAILED: {len(unmeasured)} selected workloads produced no verdict row: {unmeasured[:6]}")
+        return 1
+    if not args.partial and not verdict["complete"]:
+        print(f"FAILED: required ops selected but never measured: {verdict['ops_missing']}")
+        return 1
+    if args.require_full_parity and not verdict["full_parity"]:
+        print(f"FAILED: not a full-parity run (scope={verdict['scope']}, "
+              f"excluded={verdict['backends_excluded']}, missing={verdict['ops_missing']})")
+        return 1
     if failures and args.fail_on_parity:
         return 1
     return 0
