@@ -53,8 +53,18 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e .[dev]
 
-      - name: Activate the pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install the pinned Rust toolchain cleanly
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          if [[ -z "$toolchain" ]]; then
+            echo "rust-toolchain.toml does not declare a channel" >&2
+            exit 1
+          fi
+          rustup toolchain uninstall "$toolchain" || true
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
+          rustup show active-toolchain
 
       - name: Generate the golden tensors the parity suites read
         run: python -m brainlab.export.make_golden --model --raw
