@@ -59,6 +59,13 @@ jobs:
       - name: Generate the golden tensors the parity suites read
         run: python -m brainlab.export.make_golden --model --raw
 
+      - name: C++ multimodal contract
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+            -Icpp/include cpp/src/multimodal.cpp cpp/tests/multimodal_test.cpp \
+            -o /tmp/brainlab-multimodal-test
+          /tmp/brainlab-multimodal-test
+
       - name: cargo fmt
         working-directory: rust
         run: cargo fmt --all -- --check
