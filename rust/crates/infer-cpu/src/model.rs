@@ -4,6 +4,7 @@ use crate::kernels::{rmsnorm_row, softmax_row};
 use crate::matmul::linear_tiled;
 use crate::profile;
 use crate::rope::RopeTable;
+use crate::multimodal::{assemble_embeddings, InputSegment};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -672,6 +673,51 @@ impl<'w> Engine<'w> {
         self.finish(weights, seq, logits)
     }
 
+    /// Runs caller-projected [sequence, d_model] embeddings through the same reference model.
+    pub fn forward_embeddings(&mut self, embeddings: &[f32], seq: usize, logits: &mut [f32]) -> Result<()> {
+        let weights = self.weights;
+        let vocab = self.check_sequence(seq)?;
+        ensure!(logits.len() >= seq * vocab, "logits buffer needs {} floats", seq * vocab);
+        self.run_layers_embeddings(embeddings, seq, false)?;
+        self.finish(weights, seq, logits)
+    }
+
+    /// Prefills caller-projected embeddings and emits only the final token logits.
+    pub fn prefill_embeddings_last(
+        &mut self,
+        embeddings: &[f32],
+        seq: usize,
+        last_logits: &mut [f32],
+    ) -> Result<()> {
+        let weights = self.weights;
+        let vocab = self.check_sequence(seq)?;
+        ensure!(last_logits.len() >= vocab, "logits row needs {vocab} floats");
+        self.run_layers_embeddings(embeddings, seq, true)?;
+        self.finish_row(weights, seq - 1, last_logits)
+    }
+
+    /// Builds a text/image/audio prefix from text token IDs and already-projected media features.
+    pub fn forward_multimodal(&mut self, segments: &[InputSegment<'_>], logits: &mut [f32]) -> Result<()> {
+        let spec = self.weights.spec.clone();
+        let token_embeddings = self.weights.tensor("token_emb.weight")?;
+        let embeddings = assemble_embeddings(&spec, token_embeddings, segments)?;
+        let seq = embeddings.len() / spec.d_model;
+        self.forward_embeddings(&embeddings, seq, logits)
+    }
+
+    /// Multimodal prefill with a KV cache, suitable for subsequent text-token decoding.
+    pub fn prefill_multimodal_last(
+        &mut self,
+        segments: &[InputSegment<'_>],
+        last_logits: &mut [f32],
+    ) -> Result<()> {
+        let spec = self.weights.spec.clone();
+        let token_embeddings = self.weights.tensor("token_emb.weight")?;
+        let embeddings = assemble_embeddings(&spec, token_embeddings, segments)?;
+        let seq = embeddings.len() / spec.d_model;
+        self.prefill_embeddings_last(&embeddings, seq, last_logits)
+    }
+
     /// Fills the KV cache for the whole prompt and emits logits for the final position only.
     ///
     /// Generation needs one row of logits to pick the first token, so the all-rows path allocates
@@ -689,15 +735,31 @@ impl<'w> Engine<'w> {
     }
 
     fn run_layers(&mut self, ids: &[u32], store_cache: bool) -> Result<()> {
-        let weights = self.weights;
-        let spec = &weights.spec;
-        let (d, heads, hd) = (spec.d_model, spec.n_heads, spec.head_dim);
         let seq = ids.len();
         self.check_sequence(seq)?;
         self.reset();
         let stamp = profile::start();
-        self.gather(weights, ids)?;
+        self.gather(self.weights, ids)?;
         profile::record("embed_gather", stamp);
+        self.run_layers_after_embedding(seq, store_cache)
+    }
+
+    fn run_layers_embeddings(&mut self, embeddings: &[f32], seq: usize, store_cache: bool) -> Result<()> {
+        let d = self.weights.spec.d_model;
+        self.check_sequence(seq)?;
+        ensure!(embeddings.len() == seq * d, "projected embeddings need {} floats", seq * d);
+        ensure!(embeddings.iter().all(|value| value.is_finite()), "projected embeddings must be finite");
+        self.reset();
+        let stamp = profile::start();
+        self.x[..embeddings.len()].copy_from_slice(embeddings);
+        profile::record("embed_projected", stamp);
+        self.run_layers_after_embedding(seq, store_cache)
+    }
+
+    fn run_layers_after_embedding(&mut self, seq: usize, store_cache: bool) -> Result<()> {
+        let weights = self.weights;
+        let spec = &weights.spec;
+        let (d, heads, hd) = (spec.d_model, spec.n_heads, spec.head_dim);
         for layer in 0..spec.n_layers {
             let attn_norm = weights.layer_tensor(layer, "attn_norm.weight")?;
             let stamp = profile::start();

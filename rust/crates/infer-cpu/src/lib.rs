@@ -3,6 +3,7 @@ pub mod golden;
 pub mod kernels;
 pub mod matmul;
 pub mod model;
+pub mod multimodal;
 pub mod profile;
 pub mod rope;
 pub mod sample;
@@ -12,6 +13,7 @@ pub use golden::{GoldenSet, WorkloadIndex};
 pub use kernels::{rmsnorm, rmsnorm_par, softmax_rows, sumsq};
 pub use matmul::{linear, matmul, transpose};
 pub use model::{Engine, ModelSpec, Weights};
+pub use multimodal::{assemble_embeddings, InputSegment};
 pub use rope::RopeTable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
