@@ -76,7 +76,8 @@ class TinyTokenizer:
     special_tokens = {"thought_start": 3, "thought_end": 4}
     token_bytes = (b"a", b"b", b"", b"<thought>", b"</thought>", b"<pad>")
 
-    def special_id(self, spelling: str) -> int:
+    @staticmethod
+    def special_id(spelling: str) -> int:
         lookup = {"<|thought_start|>": 3, "<|thought_end|>": 4}
         return lookup[spelling]
 
