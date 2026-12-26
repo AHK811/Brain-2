@@ -168,7 +168,7 @@ brainlab-train-multimodal \
   --device cuda --amp
 
 brainlab-generate --model dist/brain2/model.safetensors \
-  --tokenizer-dir data/tokenizer \
+  --tokenizer-dir data/tokenizer-64k \
   --reasoning-mode think --max-new 160 \
   --prompt "Explain this error."
 
@@ -336,6 +336,21 @@ The checked-in configuration describes the current Brain-2 experiment recipe:
 | Gradient clipping | 1.0 |
 
 These values describe the configuration—not a verified training result. The repository does not currently publish a validated pretrained checkpoint. The model supports up to 8,192 tokens architecturally, but the checked-in pretraining recipe starts at 1,024 tokens; long-context quality requires staged 2K → 4K → 8K training and separate retrieval/position evaluations. Before a full run, verify dataset acquisition and licenses, train/validation splits, the exact v2 64K tokenizer, shard provenance, and resume reproducibility.
+
+## Active Brain-2 Colab training lane
+
+The generation-specific workflow is [`notebooks/colab_brain2_train.ipynb`](notebooks/colab_brain2_train.ipynb). It targets the active 725.8M native generation and starts with a 1,024-token sequence length while requiring a real, explicitly supplied and licensed corpus.
+
+Before running it:
+
+- Create or provide a 65,536-entry format-v2 tokenizer with all 14 control tokens.
+- Supply training-only tokenizer text and a separately sourced licensed corpus, or matching newly packed 64K train/validation shards.
+- Do not reuse Brain-1's 32K tokenizer or old token shards.
+- Let the notebook perform its one-step GPU fit probe before committing to the pilot budget.
+
+The notebook's configured 8,192-token context is an architectural maximum. Its default run trains at 1,024 tokens; extend through measured 2K, 4K and 8K stages only after each stage fits and validates. No T4 fit or 8K long-context quality result is claimed.
+
+The Kaggle notebook below remains available as a separate smoke-test and packaging workflow. Its default synthetic-data path is not suitable evidence of model quality.
 
 ## Kaggle GPU training
 
