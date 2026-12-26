@@ -113,9 +113,10 @@ Use graded rewards for test coverage and patch quality, but do not let a languag
 
 ### SWE/code sources
 
-- **SWE-smith tasks:** ~50,137 executable task instances from 128 repositories. The separate trajectory release must be counted independently: its card exposes 26,076 train rows while its prose describes 5,017 trajectories. Treat rows and trajectories as different units until the exact schema is inspected.
-- **SWE-Dev-train:** approximately 20,147 examples overall; the current viewer exposes about 17.9K SFT rows and a separate RFT split. Its records contain multi-message inputs and reward/pass metadata. Validate exact split and environment semantics before treating a row as a completed verified trajectory.
-- **SWE-rebench:** approximately 21.3K issue/PR task records across thousands of repositories; the current public HF card exposes a test split. Keep it evaluation-only unless the dataset authors' intended training split is explicitly identified and a non-overlapping evaluation set is retained.
+- **SWE-smith task instances:** the dataset card describes 50,137 executable task instances from 128 repositories; the current Hugging Face viewer shows about 59.1K Parquet rows. Those are different counting units. The monolithic dataset is no longer actively updated; its card recommends language-specific releases. <https://huggingface.co/datasets/SWE-bench/SWE-smith>
+- **SWE-smith trajectories:** the current viewer exposes three splits, with the `tool` split at about 24.1K rows, while the card prose says 5,017 trajectories were used for fine-tuning. Count unique `traj_id` values and task identities; do not call 24.1K rows 24.1K completed trajectories. <https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories>
+- **SWE-Dev-train:** the current viewer exposes 17.9K rows in the `sft` split plus a second split. Its records include multi-message inputs and fields such as `f2p_pass`, `f2p_count` and `reward`. Inspect the second split and validate environment/reward semantics before treating records as completed verified trajectories. <https://huggingface.co/datasets/zai-org/SWE-Dev-train>
+- **SWE-rebench:** the current viewer exposes about 21.3K rows in its `test` split, with per-example `license_name` metadata. Keep that public test split evaluation-only; respect both the dataset CC-BY-4.0 license and the per-repository license field. <https://huggingface.co/datasets/nebius/SWE-rebench>
 
 ### Defensive cybersecurity sources
 
@@ -163,8 +164,7 @@ vllm serve Qwen/Qwen3.5-9B \
   --max-model-len 4096 \
   --reasoning-parser qwen3 \
   --enable-auto-tool-choice \
-  --tool-call-parser qwen3_coder \
-  --language-model-only
+  --tool-call-parser qwen3_coder
 ~~~
 
 Then connect Brain-2 to the local endpoint:
@@ -179,6 +179,8 @@ brainlab-agent-remote \
 ~~~
 
 The default endpoint is loopback only. Plain HTTP is rejected for non-loopback hosts; non-local endpoints must use HTTPS. API credentials are read from the named environment variable (default BRAINLAB_API_KEY) and are not placed in model prompts. Redirects are rejected to avoid forwarding credentials to an unreviewed destination.
+
+The Qwen3.5 model card documents the qwen3 reasoning parser and qwen3_coder tool parser for vLLM, and separately documents language-model-only mode to skip vision profiling. The 4,096-token context above is a deliberately reduced pilot setting, not the model's native 262,144-token context. Combine language-model-only with the tool-parser flags only after confirming compatibility with the pinned serving build.
 
 The model server is still outside the trust boundary: it receives the prompt, retrieved context and files that the agent reads. Use a self-hosted endpoint for proprietary code. Model-proposed tool calls are always schema-validated by the host; invalid calls become tool-error observations and never fall back to shell execution. Tool output and retrieved context are treated as untrusted, with heuristic secret redaction.
 

@@ -88,8 +88,7 @@ vllm serve Qwen/Qwen3.5-9B \
   --max-model-len 4096 \
   --reasoning-parser qwen3 \
   --enable-auto-tool-choice \
-  --tool-call-parser qwen3_coder \
-  --language-model-only
+  --tool-call-parser qwen3_coder
 ~~~
 
 Then call brainlab-agent-remote with base URL http://127.0.0.1:8000/v1, model Qwen/Qwen3.5-9B and the requested workspace. Use a pinned vLLM build with required Qwen3.5 support; this example is not proof that a T4 can host the model.

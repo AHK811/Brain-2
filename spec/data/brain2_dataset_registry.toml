@@ -17,8 +17,8 @@ repo_id = "SWE-bench/SWE-smith"
 role = "task_synthesis_and_agent_training"
 status = "candidate"
 license_card = "inspect_sample_and_repo_licenses"
-known_scale = "50137 task instances; 128 repositories"
-notes = "Executable environments. Do not confuse task instances with trajectories. The dataset card notes the monolithic release is no longer actively updated and points to language-specific releases."
+known_scale = "50,137 task instances from 128 repositories in the dataset card; current HF viewer shows 59.1k Parquet rows"
+notes = "All task instances have executable environments. Do not equate converted Parquet rows with unique task instances. The dataset card says the monolithic release is no longer actively updated and recommends language-specific SWE-smith releases."
 
 [[source]]
 id = "swe-smith-trajectories"
@@ -27,8 +27,8 @@ repo_id = "SWE-bench/SWE-smith-trajectories"
 role = "agentic_SFT"
 status = "candidate_after_schema_and_license_audit"
 license_card = "MIT"
-known_scale = "dataset metadata exposes 26076 train rows; card prose describes 5017 trajectories"
-notes = "Count trajectory IDs and message turns; do not treat Parquet row count and unique trajectory count as the same unit."
+known_scale = "current HF viewer exposes 3 splits; tool split has about 24.1k rows; dataset-card prose describes 5,017 trajectories"
+notes = "Viewer rows are not the same unit as unique trajectories. Count unique traj_id values, inspect every split name and deduplicate task/repository identities before training. Preserve resolved, model and patch metadata. Do not call 24.1k rows 24.1k completed trajectories."
 
 [[source]]
 id = "swe-rebench"
@@ -47,8 +47,8 @@ repo_id = "zai-org/SWE-Dev-train"
 role = "agentic_SFT_and_RFT_candidate"
 status = "candidate_after_schema_audit"
 license_card = "verify_current_card"
-known_scale = "approximately 20147 examples overall; viewer exposes approximately 17.9k SFT rows and a separate RFT split"
-notes = "Records contain multi-message inputs and fields such as f2p_pass, f2p_count and reward. Verify environment/reward semantics; not every row is proven executable by the dataset viewer alone."
+known_scale = "viewer exposes 17.9k SFT rows and a second split"
+notes = "Records contain multi-message inputs and fields such as f2p_pass, f2p_count and reward. Inspect the second split name/count and verify environment/reward semantics; not every row is proven executable by the viewer alone."
 
 [[source]]
 id = "primus-pretraining"
