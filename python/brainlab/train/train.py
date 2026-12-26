@@ -22,6 +22,7 @@ from brainlab.tok.reference import Tokenizer
 from brainlab.train.checkpoint import latest_checkpoint, load_checkpoint, rotate, save_checkpoint
 from brainlab.train.objective import ObjectiveConfig, ObjectiveShards, validate_resume_config
 from brainlab.train.optimizer import build_optimizers, peak_lrs, scale_lr
+from brainlab.train.trainability import configure_trainable_parameters
 from brainlab.train.schedule import LRSchedule, tokens_per_step
 from brainlab.util import configure_stdout
 
@@ -35,7 +36,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, default=Path("checkpoints"))
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, or cuda:N")
     parser.add_argument("--dtype", choices=("auto", "fp16", "bf16", "fp32"), default="auto")
-    parser.add_argument("--optimizer", choices=("muon", "adamw"), default=None)
+    parser.add_argument("--optimizer", choices=("muon", "adamw", "adam", "sgd", "rmsprop"), default=None)
+    parser.add_argument("--trainable-prefix", action="append", default=None, help="train only matching module prefixes; repeatable")
+    parser.add_argument("--freeze-prefix", action="append", default=[], help="freeze matching module prefixes; repeatable")
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--micro-batch", type=int, default=None)
     parser.add_argument("--accum", type=int, default=None)
@@ -177,6 +180,51 @@ def move_batch(batch: tuple[np.ndarray, ...], device: torch.device) -> tuple[tor
     return ids, targets, weights, labelled
 
 
+def atomic_optimizer_step(
+    parameters: Sequence[torch.nn.Parameter],
+    optims: Sequence[Optimizer],
+    scaler: torch.amp.GradScaler,
+    max_grad_norm: float,
+) -> tuple[bool, float]:
+    """Unscale and validate every optimizer's gradients before updating any group.
+
+    GradScaler.step(optimizer) makes its skip decision independently per optimizer.
+    That is unsafe for Brain-2's Muon + AdamW split: an overflow in one group could
+    otherwise leave the other group updated. This function makes the overflow
+    decision global, then applies every optimizer or none of them.
+    """
+    if not optims:
+        raise ValueError("at least one optimizer is required")
+    if not math.isfinite(max_grad_norm) or max_grad_norm <= 0:
+        raise ValueError("max_grad_norm must be finite and positive")
+
+    params = tuple(parameters)
+    for optim in optims:
+        scaler.unscale_(optim)
+
+    gradients = [parameter.grad for parameter in params if parameter.grad is not None]
+    if gradients:
+        finite = torch.ones((), dtype=torch.bool, device=gradients[0].device)
+        for gradient in gradients:
+            finite.logical_and_(torch.isfinite(gradient).all())
+        if not bool(finite.item()):
+            # update() consumes the inf checks recorded by unscale_ and backs off
+            # the FP16 scale. No optimizer state or model parameter has been stepped.
+            scaler.update()
+            return False, math.inf
+
+    grad_norm = clip_grad_norm_(params, max_grad_norm)
+    grad_norm_value = float(grad_norm.detach())
+    if not math.isfinite(grad_norm_value):
+        scaler.update()
+        return False, grad_norm_value
+
+    for optim in optims:
+        optim.step()
+    scaler.update()
+    return True, grad_norm_value
+
+
 def evaluate(
     model: TransformerLM,
     batcher: ShardBatcher,
@@ -307,16 +355,31 @@ def train(argv: Sequence[str] | None = None) -> int:
 
     model = TransformerLM(spec, gradient_checkpoint=args.grad_ckpt).to(device=device, dtype=torch.float32)
     model.train()
+    trainability = configure_trainable_parameters(
+        model, trainable_prefixes=args.trainable_prefix, freeze_prefixes=args.freeze_prefix,
+    )
+    model_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
     if args.init_from:
         warm = load_safetensors_model(args.init_from, device=str(device), dtype=torch.float32, spec=spec)
         model.load_state_dict(warm.state_dict())
         del warm
-    muon_cfg = dict(raw["optimizer"]["muon"])
-    adamw_cfg = dict(raw["optimizer"]["adamw"])
-    active_cfg = muon_cfg if mode == "muon" else adamw_cfg
-    if args.lr:
+    optimizer_raw = raw["optimizer"]
+    optimizer_cfgs = {
+        "muon": dict(optimizer_raw["muon"]),
+        "adamw": dict(optimizer_raw["adamw"]),
+        "adam": dict(optimizer_raw.get("adam", {"lr": 3e-4, "betas": [0.9, 0.95], "weight_decay": 0.0, "eps": 1e-8})),
+        "sgd": dict(optimizer_raw.get("sgd", {"lr": 1e-2, "momentum": 0.9, "weight_decay": 0.0, "nesterov": False})),
+        "rmsprop": dict(optimizer_raw.get("rmsprop", {"lr": 1e-4, "alpha": 0.99, "momentum": 0.0, "weight_decay": 0.0, "eps": 1e-8})),
+    }
+    active_cfg = optimizer_cfgs[mode]
+    if args.lr is not None:
         active_cfg["lr"] = args.lr
-    optims: list[Optimizer] = build_optimizers(model, mode=mode, muon=muon_cfg, adamw=adamw_cfg)
+    optims: list[Optimizer] = build_optimizers(
+        model, mode=mode,
+        muon=optimizer_cfgs["muon"], adamw=optimizer_cfgs["adamw"],
+        adam=optimizer_cfgs["adam"], sgd=optimizer_cfgs["sgd"],
+        rmsprop=optimizer_cfgs["rmsprop"],
+    )
     compute = torch.compile(model) if args.compile else model
     scaler = torch.amp.GradScaler(device.type, enabled=dtype_name == "fp16")
 
@@ -339,6 +402,8 @@ def train(argv: Sequence[str] | None = None) -> int:
         "micro_batch": micro_batch,
         "accum_steps": accum,
         "optimizer": mode,
+        "trainability": {key: value for key, value in trainability.items() if key != "trainable_names" and key != "frozen_names"},
+        "trainable_names": trainability["trainable_names"],
         "total_steps": total_steps,
         "eval_batches": eval_batches,
         "eval_batch_size": eval_batch_size,
@@ -382,6 +447,12 @@ def train(argv: Sequence[str] | None = None) -> int:
         "cuda_runtime": torch.version.cuda,
         "device_memory_gb": round(torch.cuda.get_device_properties(device).total_memory / 1e9, 3) if device.type == "cuda" else None,
         "optimizer": mode,
+        "trainable_tensors": trainability["trainable_tensors"],
+        "frozen_tensors": trainability["frozen_tensors"],
+        "trainable_parameters": trainability["trainable_parameters"],
+        "frozen_parameters": trainability["frozen_parameters"],
+        "trainable_prefixes": trainability["include_prefixes"],
+        "freeze_prefixes": trainability["freeze_prefixes"],
         "seq_len": seq_len,
         "micro_batch": micro_batch,
         "accum_steps": accum,
@@ -442,16 +513,11 @@ def train(argv: Sequence[str] | None = None) -> int:
         tokens_seen += header["tokens_per_step"]
 
         scale_before = scaler.get_scale()
-        for optim in optims:
-            scaler.unscale_(optim)
-        gnorm = float(clip_grad_norm_(model.parameters(), grad_clip))
-        for optim in optims:
-            scaler.step(optim)
-        scaler.update()
+        step_applied, gnorm = atomic_optimizer_step(model_parameters, optims, scaler, grad_clip)
         for optim in optims:
             optim.zero_grad(set_to_none=True)
 
-        skipped = scaler.get_scale() < scale_before
+        skipped = (not step_applied) or scaler.get_scale() < scale_before
         consecutive_skips = consecutive_skips + 1 if skipped else 0
         zero_grad_streak = zero_grad_streak + 1 if gnorm == 0.0 else 0
 

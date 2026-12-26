@@ -159,7 +159,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--spec", type=Path, default=None, help="override spec/model_config.toml")
     args = parser.parse_args(argv)
 
-    bundle = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    bundle = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     if args.spec:
         spec = load_model_spec_from(args.spec)
     else:

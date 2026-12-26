@@ -1,0 +1,22 @@
+[model]
+name = "brainlab-moe-1p1b-experimental"
+d_model = 1280
+n_layers = 20
+n_heads = 16
+n_kv_heads = 4
+head_dim = 80
+vocab_size = 32768
+context_len = 4096
+mlp_hidden = 1536
+n_experts = 8
+experts_per_token = 2
+router_aux_loss_coef = 0.01
+rms_norm_eps = 1e-6
+rope_theta = 10000.0
+dropout = 0.0
+tie_embeddings = false
+qkv_fused = true
+init_std = 0.02
+residual_scale_layers = 20
+param_budget = 1110000000
+param_tolerance = 0.01

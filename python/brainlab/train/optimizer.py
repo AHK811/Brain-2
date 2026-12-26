@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 from torch import Tensor
-from torch.optim import AdamW
+from torch.optim import Adam, AdamW, RMSprop, SGD
 from torch.optim.optimizer import Optimizer
 
 from brainlab.model.gpt import TransformerLM
@@ -111,48 +111,82 @@ def build_optimizers(
     mode: str = "muon",
     muon: dict[str, Any] | None = None,
     adamw: dict[str, Any] | None = None,
+    adam: dict[str, Any] | None = None,
+    sgd: dict[str, Any] | None = None,
+    rmsprop: dict[str, Any] | None = None,
 ) -> list[Optimizer]:
     muon_cfg: dict[str, Any] = {"lr": 0.02, "momentum": 0.95, "ns_steps": 5, "weight_decay": 0.1}
-    adam_cfg: dict[str, Any] = {"lr": 3e-4, "betas": (0.9, 0.95), "weight_decay": 0.1, "eps": 1e-8}
-    muon_cfg.update(muon or {})
-    adam_cfg.update(adamw or {})
+    adamw_cfg: dict[str, Any] = {"lr": 3e-4, "betas": (0.9, 0.95), "weight_decay": 0.1, "eps": 1e-8}
+    adam_cfg: dict[str, Any] = {"lr": 3e-4, "betas": (0.9, 0.95), "weight_decay": 0.0, "eps": 1e-8}
+    sgd_cfg: dict[str, Any] = {"lr": 1e-2, "momentum": 0.9, "weight_decay": 0.0, "nesterov": False}
+    rmsprop_cfg: dict[str, Any] = {"lr": 1e-4, "alpha": 0.99, "momentum": 0.0, "weight_decay": 0.0, "eps": 1e-8}
+    for target, supplied in (
+        (muon_cfg, muon), (adamw_cfg, adamw), (adam_cfg, adam), (sgd_cfg, sgd), (rmsprop_cfg, rmsprop)
+    ):
+        target.update(supplied or {})
+
     groups = split_params(model)
-    decayed = [p for _, p in groups["matrix"] + groups["embedding"] + groups["router"]]
-    nodecay = [p for _, p in groups["norm"]]
+    matrix = [p for _, p in groups["matrix"]]
+    embedding = [p for _, p in groups["embedding"]]
+    router = [p for _, p in groups["router"]]
+    norms = [p for _, p in groups["norm"]]
+    decayed = embedding + router + matrix
+    optims: list[Optimizer] = []
+
+    def common_groups(weight_decay: float) -> list[dict[str, Any]]:
+        return [
+            {"params": decayed, "weight_decay": weight_decay},
+            {"params": norms, "weight_decay": 0.0},
+        ]
 
     if mode == "muon":
-        return [
-            Muon(
-                [p for _, p in groups["matrix"]],
-                lr=muon_cfg["lr"],
-                momentum=muon_cfg["momentum"],
-                ns_steps=muon_cfg["ns_steps"],
-                weight_decay=muon_cfg["weight_decay"],
-            ),
-            AdamW(
+        if matrix:
+            optims.append(Muon(
+                matrix, lr=muon_cfg["lr"], momentum=muon_cfg["momentum"],
+                ns_steps=muon_cfg["ns_steps"], weight_decay=muon_cfg["weight_decay"],
+            ))
+        remaining = embedding + router + norms
+        if remaining:
+            optims.append(AdamW(
                 [
-                    {"params": [p for _, p in groups["embedding"]], "weight_decay": adam_cfg["weight_decay"]},
-                    {"params": [p for _, p in groups["router"]], "weight_decay": adam_cfg["weight_decay"]},
-                    {"params": nodecay, "weight_decay": 0.0},
+                    {"params": embedding, "weight_decay": adamw_cfg["weight_decay"]},
+                    {"params": router, "weight_decay": adamw_cfg["weight_decay"]},
+                    {"params": norms, "weight_decay": 0.0},
                 ],
-                lr=adam_cfg["lr"],
-                betas=tuple(adam_cfg["betas"]),
-                eps=adam_cfg["eps"],
-            ),
-        ]
-    if mode == "adamw":
-        return [
-            AdamW(
-                [
-                    {"params": decayed, "weight_decay": adam_cfg["weight_decay"]},
-                    {"params": nodecay, "weight_decay": 0.0},
-                ],
-                lr=adam_cfg["lr"],
-                betas=tuple(adam_cfg["betas"]),
-                eps=adam_cfg["eps"],
-            )
-        ]
-    raise ValueError(f"unknown optimizer mode {mode!r}")
+                lr=adamw_cfg["lr"], betas=tuple(adamw_cfg["betas"]), eps=adamw_cfg["eps"],
+            ))
+    elif mode == "adamw":
+        if decayed or norms:
+            optims.append(AdamW(
+                common_groups(adamw_cfg["weight_decay"]),
+                lr=adamw_cfg["lr"], betas=tuple(adamw_cfg["betas"]), eps=adamw_cfg["eps"],
+            ))
+    elif mode == "adam":
+        if decayed or norms:
+            optims.append(Adam(
+                common_groups(adam_cfg["weight_decay"]),
+                lr=adam_cfg["lr"], betas=tuple(adam_cfg["betas"]), eps=adam_cfg["eps"],
+            ))
+    elif mode == "sgd":
+        if decayed or norms:
+            optims.append(SGD(
+                common_groups(sgd_cfg["weight_decay"]),
+                lr=sgd_cfg["lr"], momentum=sgd_cfg["momentum"],
+                nesterov=sgd_cfg["nesterov"],
+            ))
+    elif mode == "rmsprop":
+        if decayed or norms:
+            optims.append(RMSprop(
+                common_groups(rmsprop_cfg["weight_decay"]),
+                lr=rmsprop_cfg["lr"], alpha=rmsprop_cfg["alpha"],
+                momentum=rmsprop_cfg["momentum"], eps=rmsprop_cfg["eps"],
+            ))
+    else:
+        raise ValueError(f"unknown optimizer mode {mode!r}")
+
+    if not optims:
+        raise ValueError("no trainable parameters were assigned to an optimizer")
+    return optims
 
 
 def optimizers_state(optims: Sequence[Optimizer]) -> list[dict[str, Any]]:

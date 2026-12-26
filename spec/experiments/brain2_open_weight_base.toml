@@ -1,0 +1,58 @@
+# External model backends are independent of the native Brainlab ModelSpec.
+# These candidates are not downloaded, converted or trained by this manifest.
+
+[policy]
+strategy = "unified"
+brain1_development = "continue"
+cybersecurity = "defensive"
+tool_calling = "full_repository_workflow"
+primary_track = "open_weight_adapter"
+native_track = "brainlab_transformer_research"
+selected_for_training = false
+selection_gate = "model card, license, tokenizer, tool schema, architecture and T4 QLoRA fit probe"
+
+[[candidate]]
+id = "qwen3.5-9b"
+repo_id = "Qwen/Qwen3.5-9B"
+parameters = "9B"
+license = "Apache-2.0"
+architecture = "hybrid Gated DeltaNet + gated attention; multimodal vision-language"
+supports_tool_use = true
+role = "primary feasibility candidate"
+t4_status = "unverified; short-context 4-bit load and QLoRA one-step probes required"
+notes = "Do not assume generic all-linear LoRA target names work for the hybrid model. Pin model revision and Transformers/PEFT versions."
+
+[[candidate]]
+id = "qwen3-coder-30b-a3b-instruct"
+repo_id = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+parameters = "30.5B total; approximately 3.3B active per token"
+license = "Apache-2.0"
+architecture = "MoE coding model"
+supports_tool_use = true
+role = "larger-GPU reference / future fine-tuning target"
+t4_status = "not suitable; 4-bit weights alone estimated about 18-19 GB before runtime and KV cache"
+notes = "Active parameters reduce per-token compute, not total expert weight storage."
+
+[[candidate]]
+id = "qwen3-coder-next"
+repo_id = "Qwen/Qwen3-Coder-Next"
+parameters = "80B total; 3B active per token"
+license = "Apache-2.0"
+architecture = "hybrid Gated DeltaNet + sparse MoE"
+supports_tool_use = true
+role = "external-compute research reference"
+t4_status = "not suitable"
+notes = "Very large total weight footprint despite only 3B active parameters."
+
+[adapter_defaults]
+method = "QLoRA"
+quantization = "4-bit NF4 where model implementation supports it"
+initial_rank = 32
+rank_ablation = [16, 32, 64]
+dora = "separate ablation after LoRA baseline"
+initial_sequence_length = 1024
+micro_batch = 1
+gradient_checkpointing = true
+unfreeze_embeddings = false
+unfreeze_lm_head = false
+fit_probe_required = true
