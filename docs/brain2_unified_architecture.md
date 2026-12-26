@@ -73,6 +73,25 @@ Recommended retrieval sources:
 
 Ingestion must carry URI/path, revision/commit, timestamp, license, source owner, chunk hash and access labels. Enforce ACL filters before retrieval. Rerank only after permission filtering. Treat prompt injection in retrieved content as a first-class threat.
 
+### First runnable interfaces
+
+After editable installation:
+
+```bash
+# Build a bounded, lexical workspace index (no embedding model is downloaded).
+brainlab-rag index --root /path/to/repository --db /path/to/brain2-rag.sqlite3
+
+# Run Brain-2 against an already exported model, with optional RAG.
+brainlab-agent --model /path/to/brain2.safetensors --tokenizer-dir /path/to/tokenizer --workspace /path/to/repository --rag-index /path/to/brain2-rag.sqlite3 --prompt "Review the authentication module for secure coding issues."
+
+# Prepare JSONL tool-use SFT shards. Each line has messages and a tools schema.
+brainlab-sft --input tool-traces.jsonl --tokenizer-dir /path/to/tokenizer --out /path/to/tool-sft/train --split train
+```
+
+A tool-use SFT example contains a `tools` array of closed argument schemas and an assistant message whose typed content includes `tool_call`, matching `tool_result`, and final `text` parts. Tool outputs are explicitly masked from the language-model loss. Keep the validation JSONL source-disjoint from training and run the same command with `--split val` into a separate directory.
+
+The current agent CLI is an integration harness, not a demonstrated coding agent: Brain-2 still needs the tool SFT traces, GPU training and behavioral evaluation before its calls can be considered reliable. The test runner executes approved tests in the current host process; use an isolated no-secret/no-network container for untrusted repositories.
+
 ## 5. Security-specialist layer and algorithm placement
 
 Do not stuff every classical ML algorithm into the autoregressive model. The named methods belong in specialist models, data features, training objectives, diagnostics or offline agent research:
@@ -154,4 +173,4 @@ Keep training validation, development tuning, and final test sets source-disjoin
 - [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): Govern, Identify, Protect, Detect, Respond, Recover.
 - [NIST SP 800-218 SSDF](https://csrc.nist.gov/Pubs/sp/800/218/Final): secure software-development practices.
 - [NIST SSDF project and SP 800-218A generative-AI profile](https://csrc.nist.gov/Projects/ssdf).
-- [OWASP LLM06:2025 Excessive Agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/): minimize tool function, permission and autonomy.
+- [OWASP LLM03:2026 Excessive Agency](https://genai.owasp.org/llm2026/llm032026-excessive-agency/): constrain tool functionality, permissions and autonomy; treat direct and indirect prompt injection as runtime threats.
