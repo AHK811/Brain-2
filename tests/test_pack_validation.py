@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from brainlab.data.pack import PackConfig, pack_stream, split_shards, write_shards
+from brainlab.data.shards import read_manifest
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"seq_len": 0, "shard_tokens": 8, "eos_id": 1},
+        {"seq_len": -1, "shard_tokens": 8, "eos_id": 1},
+        {"seq_len": 4, "shard_tokens": 0, "eos_id": 1},
+        {"seq_len": 4, "shard_tokens": -8, "eos_id": 1},
+        {"seq_len": 4, "shard_tokens": 8, "eos_id": -1},
+        {"seq_len": 4, "shard_tokens": 8, "eos_id": True},
+        {"seq_len": True, "shard_tokens": 8, "eos_id": 1},
+    ],
+)
+def test_pack_config_rejects_invalid_dimensions_and_eos(kwargs) -> None:
+    with pytest.raises(ValueError):
+        PackConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        [-1, 2],
+        [65536],
+        [1.5, 2.0],
+        [True, False],
+        np.asarray([[1, 2]], dtype=np.int64),
+    ],
+)
+def test_pack_stream_rejects_invalid_document_token_ids(document) -> None:
+    cfg = PackConfig(seq_len=4, shard_tokens=8, eos_id=65535)
+    with pytest.raises(ValueError):
+        pack_stream([document], cfg)
+
+
+def test_empty_document_is_valid_and_still_receives_eos() -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    packed = pack_stream([[]], cfg)
+    assert packed.dtype == np.uint16
+    assert packed.size == 0
+
+
+@pytest.mark.parametrize(
+    "stream,match",
+    [
+        (np.asarray([-1, 2, 3, 4], dtype=np.int64), "fit uint16"),
+        (np.asarray([0.5, 1.5, 2.5, 3.5]), "integers"),
+        (np.asarray([1, 2, 3]), "multiple of seq_len"),
+    ],
+)
+def test_split_shards_rejects_invalid_stream_before_cast(stream, match) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    with pytest.raises(ValueError, match=match):
+        split_shards(stream, cfg)
+
+
+@pytest.mark.parametrize(
+    "shard",
+    [
+        np.asarray([-1, 1, 2, 3], dtype=np.int64),
+        np.asarray([65536, 1, 2, 3], dtype=np.int64),
+        np.asarray([1.5, 2.5, 3.5, 4.5]),
+        np.asarray([1, 2, 3]),
+        np.asarray([], dtype=np.uint16),
+        np.asarray([1, 2, 3, 4, 5, 6], dtype=np.uint16),
+    ],
+)
+def test_write_shards_refuses_invalid_shards(tmp_path, shard) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    with pytest.raises(ValueError):
+        write_shards([shard], tmp_path, "train", cfg)
+
+
+def test_write_shards_refuses_to_overwrite_existing_indexes(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    write_shards([np.asarray([1, 2], dtype=np.uint16)], tmp_path, "train", cfg)
+    with pytest.raises(FileExistsError):
+        write_shards([np.asarray([3, 4], dtype=np.uint16)], tmp_path, "train", cfg)
+
+
+@pytest.mark.parametrize(
+    "changes,match",
+    [
+        ({"seq_len": 0}, "seq_len"),
+        ({"n_tokens": 0}, "n_tokens"),
+        ({"n_tokens": 3}, "whole non-empty sequences"),
+        ({"n_tokens": True}, "n_tokens"),
+    ],
+)
+def test_read_manifest_rejects_invalid_sequence_metadata(tmp_path, changes, match) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    written = write_shards([np.asarray([1, 2, 3, 4], dtype=np.uint16)], tmp_path, "train", cfg)
+    manifest_path = written[0].with_suffix(".json")
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw.update(changes)
+    manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        read_manifest(manifest_path)

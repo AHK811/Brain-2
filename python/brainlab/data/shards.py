@@ -37,12 +37,20 @@ class ShardInfo:
 
 def read_manifest(manifest_path: Path) -> ShardInfo:
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    bin_path = manifest_path.with_suffix(".bin")
-    n_tokens = int(raw["n_tokens"])
-    seq_len = int(raw["seq_len"])
-    dtype = str(raw["dtype"])
-    if dtype not in TOKEN_DTYPE:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{manifest_path}: manifest must be a JSON object")
+    n_tokens = raw.get("n_tokens")
+    seq_len = raw.get("seq_len")
+    if type(n_tokens) is not int or n_tokens <= 0:
+        raise ValueError(f"{manifest_path}: n_tokens must be a positive integer")
+    if type(seq_len) is not int or seq_len <= 0:
+        raise ValueError(f"{manifest_path}: seq_len must be a positive integer")
+    if n_tokens < seq_len or n_tokens % seq_len:
+        raise ValueError(f"{manifest_path}: n_tokens must contain whole non-empty sequences")
+    dtype = raw.get("dtype")
+    if not isinstance(dtype, str) or dtype not in TOKEN_DTYPE:
         raise ValueError(f"{manifest_path}: unsupported token dtype {dtype}")
+    bin_path = manifest_path.with_suffix(".bin")
     expected = n_tokens * TOKEN_DTYPE[dtype].itemsize
     if not bin_path.is_file():
         raise FileNotFoundError(f"{manifest_path}: missing {bin_path}")
@@ -53,13 +61,18 @@ def read_manifest(manifest_path: Path) -> ShardInfo:
     if "loss_weights" in raw:
         entry = raw["loss_weights"]
         weights_path = manifest_path.with_suffix(".weights.bin")
-        if entry.get("dtype") != "float32" or entry.get("alignment") != "token":
+        if not isinstance(entry, dict) or entry.get("dtype") != "float32" or entry.get("alignment") != "token":
             raise ValueError(f"{manifest_path}: loss weights require token-aligned float32")
         if not weights_path.is_file() or weights_path.stat().st_size != n_tokens * 4:
             raise ValueError(f"{manifest_path}: missing or mis-sized loss weights")
         if _sha256(weights_path) != entry.get("sha256"):
             raise ValueError(f"{manifest_path}: loss weights checksum mismatch")
     metadata = raw.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise ValueError(f"{manifest_path}: metadata must be a JSON object")
+    source_files = raw.get("source_files", [])
+    if not isinstance(source_files, list) or any(not isinstance(item, str) for item in source_files):
+        raise ValueError(f"{manifest_path}: source_files must be a list of strings")
     if metadata.get("data_format") == "chat_sft" and weights_path is None:
         raise ValueError(f"{manifest_path}: chat_sft requires loss weights")
     return ShardInfo(
@@ -68,7 +81,7 @@ def read_manifest(manifest_path: Path) -> ShardInfo:
         seq_len=seq_len,
         token_dtype=dtype,
         split=str(raw.get("split", "unknown")),
-        source_files=tuple(raw.get("source_files", ())),
+        source_files=tuple(source_files),
         loss_weights_path=weights_path,
         metadata=metadata,
     )
@@ -129,7 +142,11 @@ def discover(shard_dir: Path) -> tuple[ShardInfo, ...]:
 class TokenShards:
     def __init__(self, shard_dir: Path, seq_len: int | None = None, offset: int = 0) -> None:
         self.shards = discover(Path(shard_dir))
-        self.seq_len = seq_len or self.shards[0].seq_len
+        if seq_len is not None and (type(seq_len) is not int or seq_len <= 0):
+            raise ValueError("seq_len must be a positive integer when supplied")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        self.seq_len = self.shards[0].seq_len if seq_len is None else seq_len
         for shard in self.shards:
             if shard.seq_len != self.seq_len:
                 raise ValueError(f"{shard.bin_path}: seq_len {shard.seq_len} != {self.seq_len}")
