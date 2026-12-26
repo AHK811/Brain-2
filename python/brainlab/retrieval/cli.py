@@ -35,6 +35,7 @@ def index_workspace(root: Path, database: Path, *, max_file_bytes: int = 128_000
     revision = _revision(root)
     index = RAGIndex(database)
     documents, skipped = [], 0
+    indexed_total = 0
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
         dirs[:] = sorted(name for name in dirs if name not in EXCLUDED and not (current_path / name).is_symlink())
@@ -65,12 +66,13 @@ def index_workspace(root: Path, database: Path, *, max_file_bytes: int = 128_000
                     "extension": path.suffix.lower(),
                 },
             ))
-            if len(documents) >= 10_000:
-                index.add_documents(documents)
+            # Flush bounded batches: avoid retaining thousands of large files in RAM.
+            if len(documents) >= 128:
+                indexed_total += index.add_documents(documents)
                 documents.clear()
-    indexed = index.add_documents(documents)
+    indexed_total += index.add_documents(documents)
     return {"database": str(database), "revision": revision, "skipped_files": skipped,
-            "max_file_bytes": max_file_bytes, "new_chunks_last_batch": indexed}
+            "indexed_chunks": indexed_total, "max_file_bytes": max_file_bytes}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
