@@ -127,3 +127,50 @@ def test_read_manifest_rejects_non_little_endian_token_shards(tmp_path) -> None:
     manifest_path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="little-endian"):
         read_manifest(manifest_path)
+
+
+
+def test_write_shards_preflights_all_shards_before_creating_output(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    valid = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+    invalid = np.asarray([65536, 2, 3, 4], dtype=np.int64)
+    out_dir = tmp_path / "new-output"
+
+    with pytest.raises(ValueError, match="fit uint16"):
+        write_shards([valid, invalid], out_dir, "train", cfg)
+
+    assert not out_dir.exists(), "a later invalid shard must not leave earlier files or directories"
+
+
+def test_write_shards_preflights_later_destination_conflicts(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    valid = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+    out_dir = tmp_path / "existing-output"
+    out_dir.mkdir()
+    conflict = out_dir / "000001.bin"
+    conflict.write_bytes(b"existing data")
+
+    with pytest.raises(FileExistsError):
+        write_shards([valid, valid], out_dir, "train", cfg)
+
+    assert not (out_dir / "000000.bin").exists(), "preflight must not write earlier valid shards"
+    assert conflict.read_bytes() == b"existing data"
+
+
+def test_write_shards_rolls_back_files_on_manifest_write_failure(tmp_path, monkeypatch) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    valid = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+    original_open = Path.open
+
+    def failing_open(path, mode="r", *args, **kwargs):
+        if path.name == "000000.json" and mode == "x":
+            raise OSError("simulated manifest write failure")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+    out_dir = tmp_path / "rollback-output"
+    with pytest.raises(OSError, match="simulated manifest write failure"):
+        write_shards([valid], out_dir, "train", cfg)
+
+    assert not (out_dir / "000000.bin").exists()
+    assert not (out_dir / "000000.json").exists()

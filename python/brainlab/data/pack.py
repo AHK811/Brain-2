@@ -99,8 +99,11 @@ def write_shards(
     if isinstance(start_index, (bool, np.bool_)) or not isinstance(start_index, Integral) or int(start_index) < 0:
         raise ValueError("start_index must be a non-negative integer")
     start_index = int(start_index)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
+    if any(not isinstance(item, str) for item in source_files):
+        raise ValueError("source_files must contain only strings")
+
+    # Validate every shard, destination and manifest before touching out_dir.
+    prepared: list[tuple[Path, Path, bytes, str]] = []
     for offset, shard in enumerate(shards):
         index = start_index + offset
         bin_path = out_dir / f"{index:06d}.bin"
@@ -113,7 +116,6 @@ def write_shards(
                 f"shard {index} must contain 1..{cfg.shard_tokens} tokens in whole {cfg.seq_len}-token sequences"
             )
         raw = values.astype(TOKEN_DTYPE[cfg.dtype].newbyteorder("<"), copy=False).tobytes(order="C")
-        bin_path.write_bytes(raw)
         manifest = {
             "n_tokens": int(values.size),
             "seq_len": cfg.seq_len,
@@ -122,12 +124,30 @@ def write_shards(
             "byte_order": "little",
             "row_major": True,
             "source_files": list(source_files),
-            "sha256": _sha256(bin_path),
+            "sha256": hashlib.sha256(raw).hexdigest(),
         }
         if metadata is not None:
             manifest["metadata"] = metadata
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-        written.append(bin_path)
+        manifest_text = json.dumps(manifest, indent=2, sort_keys=True)
+        prepared.append((bin_path, manifest_path, raw, manifest_text))
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    created: list[Path] = []
+    try:
+        for bin_path, manifest_path, raw, manifest_text in prepared:
+            # Exclusive creation closes the race between preflight and write.
+            with bin_path.open("xb") as handle:
+                created.append(bin_path)
+                handle.write(raw)
+            with manifest_path.open("x", encoding="utf-8") as handle:
+                created.append(manifest_path)
+                handle.write(manifest_text)
+            written.append(bin_path)
+    except Exception:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
     return written
 
 
