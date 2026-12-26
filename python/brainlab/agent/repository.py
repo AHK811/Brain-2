@@ -134,11 +134,12 @@ class RepositoryWorkspace:
     def _git(self, args: list[str], *, timeout: int = 15) -> dict[str, Any]:
         env = {
             "PATH": os.environ.get("PATH", ""), "HOME": str(self.root),
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
         }
         try:
             result = subprocess.run(
-                ["git", *args], cwd=self.root, env=env, shell=False, check=False,
+                ["git", "-c", "core.fsmonitor=false", "-c", "diff.external=", *args], cwd=self.root, env=env, shell=False, check=False,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=min(timeout, self.limits.command_timeout_seconds),
             )
@@ -196,6 +197,7 @@ class RepositoryWorkspace:
         env = {
             "PATH": os.environ.get("PATH", ""), "HOME": str(self.root),
             "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(self.root / "python"),
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": "",
         }
         try:
             result = subprocess.run(

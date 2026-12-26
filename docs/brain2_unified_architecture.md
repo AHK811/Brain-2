@@ -63,7 +63,7 @@ The current test runner is not an OS sandbox. For untrusted repositories, run it
 
 ## 4. Retrieval-augmented generation
 
-The first RAG implementation is a SQLite chunk store with optional caller-supplied dense embeddings, cosine similarity, lexical TF-IDF/BM25-style ranking and reciprocal-rank fusion. It records source and metadata for each chunk and frames retrieved text as untrusted evidence. No embedding model is silently downloaded; choose and fingerprint a retrieval encoder explicitly.
+The first RAG implementation is a SQLite chunk store with optional caller-supplied dense embeddings, cosine similarity, lexical TF-IDF/BM25-style ranking and reciprocal-rank fusion. It records source and metadata for each chunk and frames retrieved text as untrusted evidence. The workspace indexer excludes files matching a small set of high-confidence credential patterns, but this heuristic is not comprehensive and must not replace a dedicated secret/PII scanner. No embedding model is silently downloaded; choose and fingerprint a retrieval encoder explicitly.
 
 Recommended retrieval sources:
 - repository code, API docs, build files and tests;

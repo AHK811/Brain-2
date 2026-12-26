@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from brainlab.retrieval.index import Document, RAGIndex, chunk_text, cosine_similarity, format_context
+from brainlab.retrieval.cli import contains_probable_secret, index_workspace
 
 
 def test_chunking_obeys_size_and_overlap_contract() -> None:
@@ -57,3 +58,24 @@ def test_lexical_only_index_works_without_an_embedding_dependency(tmp_path) -> N
     index.add_documents([Document("Use least privilege for repository automation.", "policy.md")])
     hits = index.search("least privilege repository")
     assert hits and hits[0].source == "policy.md"
+
+
+def test_secret_heuristic_detects_credentials_without_returning_them(tmp_path) -> None:
+    assert contains_probable_secret("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE")
+    assert contains_probable_secret("-----BEGIN OPENSSH PRIVATE KEY-----")
+    assert contains_probable_secret("Authorization: Bearer ghp_" + "A" * 36)
+    assert not contains_probable_secret("API_KEY=your_api_key_here")
+    assert not contains_probable_secret("This documentation explains how API keys work.")
+
+
+def test_rag_ingestion_skips_files_with_probable_secrets(tmp_path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text("Use least privilege and rotate credentials.", encoding="utf-8")
+    (root / "settings.py").write_text("API_TOKEN = 'ghp_" + "B" * 36 + "'", encoding="utf-8")
+    database = tmp_path / "rag.sqlite3"
+    result = index_workspace(root, database)
+    assert result["skipped_secret_files"] == 1
+    assert result["secret_scan"] == "high-confidence heuristic; not comprehensive"
+    hits = RAGIndex(database).search("API_TOKEN")
+    assert all(hit.source != "settings.py" for hit in hits)

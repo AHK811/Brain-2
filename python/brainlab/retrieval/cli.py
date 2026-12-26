@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,31 @@ from brainlab.retrieval import Document, RAGIndex, format_context
 EXCLUDED = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", ".tox", "dist", "build"}
 DEFAULT_SUFFIXES = {".py", ".rs", ".toml", ".yaml", ".yml", ".json", ".md", ".txt", ".sh",
                     ".c", ".h", ".cpp", ".hpp", ".js", ".ts", ".tsx", ".jsx", ".sql", ".ps1", ".xml"}
+
+# Conservative high-confidence patterns. This is a safety filter, not a complete
+# secret scanner; run a dedicated scanner before indexing or publishing a repo.
+_SECRET_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+    r"\\bAKIA[0-9A-Z]{16}\\b",
+    r"\\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,})\\b",
+    r"\\bAIza[0-9A-Za-z_-]{30,}\\b",
+    r"\\bsk_live_[0-9A-Za-z]{16,}\\b",
+    r"\\bxox[baprs]-[0-9A-Za-z-]{20,}\\b",
+    r"(?i)\\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password|private[_-]?key)\\b\\s*[:=]\\s*[\"']?[A-Za-z0-9_+/=-]{20,}",
+))
+_PLACEHOLDER = re.compile(r"(?i)\\b(?:example|placeholder|changeme|your[_-]?(?:key|token|secret)|redacted|dummy)\\b")
+
+
+def contains_probable_secret(text: str) -> bool:
+    """Return true for high-confidence credential patterns, without returning matches."""
+    if not isinstance(text, str):
+        raise TypeError("secret scan input must be text")
+    for pattern in _SECRET_PATTERNS:
+        for match in pattern.finditer(text):
+            if not _PLACEHOLDER.search(match.group(0)):
+                return True
+    return False
+
 
 
 def _revision(root: Path) -> str | None:
@@ -34,7 +60,7 @@ def index_workspace(root: Path, database: Path, *, max_file_bytes: int = 128_000
         raise ValueError("root must be a directory and file-size limit positive")
     revision = _revision(root)
     index = RAGIndex(database)
-    documents, skipped = [], 0
+    documents, skipped, skipped_secret = [], 0, 0
     indexed_total = 0
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
@@ -55,6 +81,9 @@ def index_workspace(root: Path, database: Path, *, max_file_bytes: int = 128_000
                 continue
             if not text.strip():
                 continue
+            if contains_probable_secret(text):
+                skipped_secret += 1
+                continue
             relative = path.relative_to(root).as_posix()
             documents.append(Document(
                 text=text,
@@ -72,7 +101,9 @@ def index_workspace(root: Path, database: Path, *, max_file_bytes: int = 128_000
                 documents.clear()
     indexed_total += index.add_documents(documents)
     return {"database": str(database), "revision": revision, "skipped_files": skipped,
-            "indexed_chunks": indexed_total, "max_file_bytes": max_file_bytes}
+            "skipped_secret_files": skipped_secret, "indexed_chunks": indexed_total,
+            "secret_scan": "high-confidence heuristic; not comprehensive",
+            "max_file_bytes": max_file_bytes}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
