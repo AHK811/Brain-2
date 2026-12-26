@@ -1,6 +1,6 @@
 # Brain-2 unified software-engineering and defensive-security architecture
 
-Status: research architecture and first implementation tranche. The active model remains `brainlab-moe-640m` (637,699,072 stored / 241,337,344 active parameters per token). No pretrained Brain-2 checkpoint is implied by this document.
+Status: unified system architecture with an open-weight capability track and a native research track. The active native model remains `brainlab-moe-640m` (637,699,072 stored / 241,337,344 active parameters per token); no pretrained Brain-2 checkpoint is implied by this document. The recommended first external base to feasibility-test is Qwen3.5-9B, subject to license/revision pinning and a real T4 QLoRA fit probe.
 
 ## 1. System architecture
 
@@ -33,17 +33,31 @@ Status: research architecture and first implementation tranche. The active model
 
 The language model proposes actions; deterministic host code authorizes them. Model confidence is never a permission check.
 
-## 2. Core language model
+## 2. Foundation-model strategy
 
-Keep the existing decoder-only Transformer with grouped-query attention and sparse top-2 MoE routing as the generative core. Train with next-token cross-entropy and backpropagation. Retain Muon + AdamW as the reference optimizer; expose Adam, SGD and RMSprop as controlled research baselines, not presumptive upgrades. SGD is the stochastic minibatch form of gradient descent; full-batch GD is an experimental baseline, not a replacement for minibatch training at this scale.
+The product strategy is unified; the model-weight strategy is dual-track.
+
+### Brain-2 Agent — capability track
+
+Use a high-quality open-weight foundation model and specialize it for software engineering and defensive cybersecurity. The first candidate to evaluate is Qwen3.5-9B (Apache-2.0, 9B, hybrid Gated DeltaNet/gated-attention, multimodal and tool-use capable). It is a candidate, not yet approved for training. Pin its model and tokenizer revision, inspect its chat template/tool protocol, verify the exact license, then run a short-context inference probe and one-step QLoRA memory probe on the actual GPU.
+
+Qwen3-Coder-30B-A3B-Instruct is a larger coding-specialist reference (about 30.5B total and 3.3B active); active count does not remove the need to store all experts. Its estimated four-bit weights alone exceed 16 GB, so it is not a Colab T4 training target. Qwen3-Coder-Next (80B total / 3B active) is a future external-compute reference only.
+
+The custom Brainlab TransformerLM and its Safetensors mapping are not compatible with these external architectures. Do not load Hugging Face weights through the native `--init-from` pathway. Add a distinct Transformers/PEFT backend with separate base-model/tokenizer pins, adapter checkpoint metadata and inference loading. Keep the constrained tool runtime model-agnostic.
+
+### Brain-2 Native — research track
+
+Retain the in-house decoder-only Transformer with grouped-query attention and sparse top-2 MoE routing. Train with next-token cross-entropy and backpropagation. Retain Muon + AdamW as the reference optimizer; expose Adam, SGD and RMSprop as controlled research baselines, not presumptive upgrades. SGD is the stochastic minibatch form of gradient descent; full-batch GD is an experimental baseline, not a replacement for minibatch training at this scale.
+
+Brain-1 continues independently as the compact baseline and code-specialist experiment. Do not overwrite its checkpoints or training state.
 
 ### Parameter growth
 
-Do not change the active 640M spec until the Colab fit probe and baseline evaluation are stable. An experimental 1.11B candidate is kept in `spec/experiments/brain2_moe_1p1b.toml` (1,109,781,760 parameters by the model tensor formula). It is a candidate architecture only. It is not active, pretrained, benchmarked, or expected to fit a 16GB T4. A bigger parameter count is justified only if measured quality improves per unit compute.
+Do not change the active native 640M spec until the Colab fit probe and baseline evaluation are stable. An experimental 1.11B candidate is kept in `spec/experiments/brain2_moe_1p1b.toml` (1,109,781,760 parameters by the model tensor formula). It is a candidate architecture only. It is not active, pretrained, benchmarked, or expected to fit a 16GB T4. A bigger native parameter count is justified only if measured quality improves per unit compute.
 
 ### Partial training / weights
 
-`--trainable-prefix` and `--freeze-prefix` support selective unfreezing for domain adaptation. This is partial parameter training, not a claim that Brain-1 tensors can be copied into Brain-2. Brain-1 width 512 and Brain-2 width 1,024 have incompatible tensor shapes. LoRA/adapters and selective tensor loading remain future work after full model and checkpoint format audits.
+For the native model, `--trainable-prefix` and `--freeze-prefix` support selective unfreezing. For an external base, use a separate QLoRA/LoRA/DoRA path; start at rank 32 and compare ranks 16/32/64, selecting target modules from the pinned model architecture. Keep embeddings and LM head frozen initially. Do not assume rank 128/256 matches full fine-tuning. Four-bit weights do not guarantee a T4 fit: activations, attention/KV cache, model-specific kernels, quantization metadata and optimizer states must be measured. Brain-1 width 512 and native Brain-2 width 1,024 remain tensor-shape incompatible; use behavioral distillation or SFT rather than pretending to merge their checkpoints.
 
 ## 3. Tool protocol and runtime
 
@@ -123,7 +137,7 @@ Each specialist must expose calibrated scores, provenance, versioned features an
 7. Keep tool call / tool result / assistant continuation as distinct structured training turns; use assistant-only generation labels and never teach the model that tool output is trusted instruction.
 8. Store dataset manifests, source IDs and SHA-256 fingerprints alongside checkpoints.
 
-Initial data-mixture proposal for the *next continued-pretraining experiment*: 65% code/SWE, 15% defensive cybersecurity, 10% systems/command-line, 10% technical documentation/debugging. This is an experiment to ablate, not a fixed optimum. Tool-use supervised fine-tuning is a separate stage, not merely another raw-text percentage.
+Initial CPT mixture hypothesis for the open-weight adaptation track: 60% permissively licensed code/tests/bug-fix diffs, 25% defensive cybersecurity/secure engineering, 15% general reasoning/math replay. Compare it against 50/25/25 in a controlled ablation; neither is an established optimum. For the native model, the earlier 65% code/SWE, 15% defensive cybersecurity, 10% systems/CLI, 10% technical documentation mix remains a separate experiment. Tool-use SFT is a separate stage, not merely another raw-text percentage.
 
 ## 7. Training stages
 
@@ -156,11 +170,11 @@ Keep training validation, development tuning, and final test sets source-disjoin
 
 ## 9. Implementation roadmap
 
-**P0 (implemented in this branch):** guarded repository tool runtime; SQLite hybrid RAG primitives; selective trainable-prefix/freeze support; Adam/SGD/RMSprop research optimizer options; 1.11B candidate spec; audit/architecture docs.
+**P0 (implemented in this branch):** guarded repository tool runtime; SQLite hybrid RAG primitives; selective trainable-prefix/freeze support; Adam/SGD/RMSprop research optimizer options; 1.11B candidate spec; Brain-1 audit; open-weight adaptation strategy; model-candidate and dataset registries.
 
-**P1:** align Brain-2 Colab data setup with the existing Brain-1 tokenizer, Stack shards and external provenance JSONL; run CPU unit tests and CI; perform actual one-step T4 fit probe.
+**P1:** finish CI; add an external Transformers/PEFT backend without changing native checkpoint formats; pin and smoke-test Qwen3.5-9B; run inference-only and one-step QLoRA T4 probes; align Colab data setup with the Brain-1 tokenizer, Stack shards and external provenance JSONL.
 
-**P2:** implement tool-call conversation SFT serialization and evaluation dataset; add secure-data ingestion/secret screening; bind RAG results into generation with source citations and ACL filtering.
+**P2:** audit and normalize SWE-smith/SWE-Dev/Primus data; implement tokenizer-aware external-base tool-call SFT; add secure-data ingestion, source-level licensing, secret screening and benchmark exclusion; bind RAG results into generation with source citations and ACL filtering.
 
 **P3:** security specialist experiments (TF-IDF baselines, tree ensembles, encoder models, anomaly detectors and GNN sequence/graph tasks); compare on source-disjoint datasets.
 
