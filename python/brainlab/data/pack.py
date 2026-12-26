@@ -100,6 +100,8 @@ def write_shards(
         raise ValueError("split must be a non-empty string")
     if isinstance(start_index, (bool, np.bool_)) or not isinstance(start_index, Integral) or int(start_index) < 0:
         raise ValueError("start_index must be a non-negative integer")
+    if iter(shards) is shards:
+        raise TypeError("shards must be re-iterable; pass a sequence rather than a one-shot iterator")
     start_index = int(start_index)
     source_names = list(source_files)
     if any(not isinstance(item, str) for item in source_names):
@@ -108,10 +110,9 @@ def write_shards(
         # Fail on non-JSON metadata before creating the output directory.
         json.dumps(metadata, allow_nan=False)
 
-    # Retain validated arrays/views, not serialized shard payloads. The caller
-    # already owns the packed stream; serializing all shards here would add a
-    # second full copy of a large corpus to peak memory.
-    prepared: list[tuple[Path, Path, np.ndarray, int]] = []
+    # Preflight stores only destination paths and token counts, not token arrays
+    # or serialized payloads. The second pass re-reads one shard at a time.
+    prepared: list[tuple[Path, Path, int]] = []
     for offset, shard in enumerate(shards):
         index = start_index + offset
         bin_path = out_dir / f"{index:06d}.bin"
@@ -123,19 +124,30 @@ def write_shards(
             raise ValueError(
                 f"shard {index} must contain 1..{cfg.shard_tokens} tokens in whole {cfg.seq_len}-token sequences"
             )
-        prepared.append((bin_path, manifest_path, values, int(values.size)))
+        prepared.append((bin_path, manifest_path, int(values.size)))
 
-    # No output path is created until the complete iterable and all destinations
-    # have passed validation. Exclusive creation also protects against races.
+    # No output path is created until every shard and destination is validated.
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     created: list[Path] = []
     try:
-        for bin_path, manifest_path, values, n_tokens in prepared:
+        for offset, shard in enumerate(shards):
+            if offset >= len(prepared):
+                raise ValueError("shard sequence changed after preflight")
+            bin_path, manifest_path, expected_tokens = prepared[offset]
+            values = validate_token_array(shard, cfg.dtype, name=f"shard {offset + start_index} token ids")
+            if (
+                values.size != expected_tokens
+                or values.size == 0
+                or values.size > cfg.shard_tokens
+                or values.size % cfg.seq_len
+            ):
+                raise ValueError(f"shard {offset + start_index} changed after preflight")
+
             digest = hashlib.sha256()
             with bin_path.open("xb") as handle:
                 created.append(bin_path)
-                for start in range(0, n_tokens, SHARD_WRITE_CHUNK_TOKENS):
+                for start in range(0, expected_tokens, SHARD_WRITE_CHUNK_TOKENS):
                     chunk = values[start : start + SHARD_WRITE_CHUNK_TOKENS]
                     little_endian = chunk.astype(TOKEN_DTYPE[cfg.dtype], copy=False)
                     raw = little_endian.tobytes(order="C")
@@ -143,7 +155,7 @@ def write_shards(
                     digest.update(raw)
 
             manifest = {
-                "n_tokens": n_tokens,
+                "n_tokens": expected_tokens,
                 "seq_len": cfg.seq_len,
                 "dtype": cfg.dtype,
                 "split": split,
@@ -159,6 +171,9 @@ def write_shards(
                 created.append(manifest_path)
                 handle.write(manifest_text)
             written.append(bin_path)
+
+        if len(written) != len(prepared):
+            raise ValueError("shard sequence changed after preflight")
     except BaseException:
         # Do not leave an indexable partial dataset after a failed write.
         for path in reversed(created):

@@ -206,3 +206,15 @@ def test_write_shards_rejects_non_json_metadata_before_creating_output(tmp_path)
             metadata={"invalid": object()},
         )
     assert not out_dir.exists()
+
+
+
+def test_write_shards_rejects_one_shot_iterators_before_creating_output(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    valid = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+    out_dir = tmp_path / "iterator-output"
+
+    with pytest.raises(TypeError, match="re-iterable"):
+        write_shards((item for item in [valid]), out_dir, "train", cfg)
+
+    assert not out_dir.exists()
