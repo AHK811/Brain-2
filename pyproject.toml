@@ -23,6 +23,7 @@ brainlab-train-multimodal = "brainlab.train.multimodal:main"
 brainlab-encode-multimodal = "brainlab.data.encode_multimodal:main"
 brainlab-tts = "brainlab.model.tts:main"
 brainlab-agent = "brainlab.agent.cli:main"
+brainlab-agent-remote = "brainlab.agent.remote:main"
 brainlab-rag = "brainlab.retrieval.cli:main"
 brainlab-sft = "brainlab.data.sft:main"
 

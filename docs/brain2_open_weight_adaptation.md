@@ -150,7 +150,41 @@ Use graded rewards for test coverage and patch quality, but do not let a languag
 
 The public SWE-bench Verified set has documented exposure/contamination weaknesses; report it only as a historical comparison if needed, not as the main capability claim.
 
-## 7. Implementation order
+## 7. Open-weight serving and repository agent
+
+The repository includes a separate brainlab-agent-remote CLI for a local or explicitly configured OpenAI Chat Completions-compatible model server. It does not load external model weights into the native Brainlab loader.
+
+For Qwen3.5-9B, the model card documents an OpenAI-compatible vLLM/SGLang serving path and the qwen3_coder tool-call parser. Use a pinned, tested server version; the model card currently requires recent/mainline serving support. An example local serving command (adjust context and memory settings to the actual GPU):
+
+~~~bash
+vllm serve Qwen/Qwen3.5-9B \
+  --port 8000 \
+  --tensor-parallel-size 1 \
+  --max-model-len 4096 \
+  --reasoning-parser qwen3 \
+  --enable-auto-tool-choice \
+  --tool-call-parser qwen3_coder \
+  --language-model-only
+~~~
+
+Then connect Brain-2 to the local endpoint:
+
+~~~bash
+pip install -e .
+brainlab-agent-remote \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model Qwen/Qwen3.5-9B \
+  --workspace /path/to/repository \
+  --prompt "Review the authentication module for defensive security issues."
+~~~
+
+The default endpoint is loopback only. Plain HTTP is rejected for non-loopback hosts; non-local endpoints must use HTTPS. API credentials are read from the named environment variable (default BRAINLAB_API_KEY) and are not placed in model prompts. Redirects are rejected to avoid forwarding credentials to an unreviewed destination.
+
+The model server is still outside the trust boundary: it receives the prompt, retrieved context and files that the agent reads. Use a self-hosted endpoint for proprietary code. Model-proposed tool calls are always schema-validated by the host; invalid calls become tool-error observations and never fall back to shell execution. Tool output and retrieved context are treated as untrusted, with heuristic secret redaction.
+
+Example command-line support is not evidence that the selected checkpoint is trained or that its generated calls are reliable. Evaluate tool-call validity, incorrect-action rate, recovery and approval compliance before enabling writes.
+
+## 8. Implementation order
 
 1. Complete and pass CI for the existing Brain-2 runtime/SFT infrastructure.
 2. Add a separate Hugging Face/PEFT backend; do not change the custom TransformerLM checkpoint format.

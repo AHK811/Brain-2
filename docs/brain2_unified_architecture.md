@@ -75,6 +75,25 @@ Safety boundaries:
 
 The current test runner is not an OS sandbox. For untrusted repositories, run it in an isolated container with no secrets, no network, read-only base filesystem and constrained writable temp directory. This reduces the consequences of test code execution.
 
+### External model execution
+
+An optional OpenAI-compatible endpoint is supported by brainlab-agent-remote. It uses the repository ToolRunner schemas, asks the model server for structured function calls, validates every response again on the host and dispatches only registered callbacks. The remote endpoint does not change the native Brainlab checkpoint format. Prefer a loopback/self-hosted endpoint for source code; plain HTTP is loopback-only, redirects are rejected, and non-local endpoints require HTTPS. The model endpoint necessarily receives the prompt, retrieved context and files returned by repository reads.
+
+Example Qwen3.5 model-card serving configuration:
+
+~~~bash
+vllm serve Qwen/Qwen3.5-9B \
+  --port 8000 \
+  --tensor-parallel-size 1 \
+  --max-model-len 4096 \
+  --reasoning-parser qwen3 \
+  --enable-auto-tool-choice \
+  --tool-call-parser qwen3_coder \
+  --language-model-only
+~~~
+
+Then call brainlab-agent-remote with base URL http://127.0.0.1:8000/v1, model Qwen/Qwen3.5-9B and the requested workspace. Use a pinned vLLM build with required Qwen3.5 support; this example is not proof that a T4 can host the model.
+
 ## 4. Retrieval-augmented generation
 
 The first RAG implementation is a SQLite chunk store with optional caller-supplied dense embeddings, cosine similarity, lexical TF-IDF/BM25-style ranking and reciprocal-rank fusion. It records source and metadata for each chunk and frames retrieved text as untrusted evidence. The workspace indexer excludes files matching a small set of high-confidence credential patterns, but this heuristic is not comprehensive and must not replace a dedicated secret/PII scanner. No embedding model is silently downloaded; choose and fingerprint a retrieval encoder explicitly.
