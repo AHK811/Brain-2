@@ -22,6 +22,8 @@ brainlab = "brainlab.cli:main"
 brainlab-train-multimodal = "brainlab.train.multimodal:main"
 brainlab-encode-multimodal = "brainlab.data.encode_multimodal:main"
 brainlab-tts = "brainlab.model.tts:main"
+brainlab-agent = "brainlab.agent.cli:main"
+brainlab-rag = "brainlab.retrieval.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
