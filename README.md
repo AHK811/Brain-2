@@ -216,7 +216,7 @@ Brain-LAB/
 ### Requirements
 
 - Python **3.11 or newer**
-- PyTorch **2.4 or newer**
+- PyTorch **2.5 or newer** (required for SDPA grouped-query attention)
 - NumPy and Safetensors
 - [`just`](https://github.com/casey/just) for the documented task commands
 - Rust toolchain for Rust components (the pinned toolchain is described in `rust-toolchain.toml`)
