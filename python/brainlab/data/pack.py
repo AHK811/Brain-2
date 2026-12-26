@@ -53,6 +53,9 @@ class PackConfig:
         limit = int(np.iinfo(TOKEN_DTYPE[self.dtype]).max)
         if int(self.eos_id) > limit:
             raise ValueError(f"eos id {self.eos_id} does not fit {self.dtype}")
+        object.__setattr__(self, "seq_len", seq_len)
+        object.__setattr__(self, "shard_tokens", shard_tokens)
+        object.__setattr__(self, "eos_id", int(self.eos_id))
 
 
 def pack_stream(docs: Sequence[Sequence[int]], cfg: PackConfig) -> np.ndarray:
