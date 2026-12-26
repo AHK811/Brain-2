@@ -1,5 +1,6 @@
 use brainlab_tokenizer::{
-    char_class, pre_tokenize, split_digit_run, train_bpe_with_control_tokens, vocab::Vocab, word_chunks, Class,
+    char_class, pre_tokenize, split_digit_run, train_bpe_with_control_tokens, vocab::Vocab,
+    word_chunks, Class,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -167,7 +168,6 @@ fn class_rules_follow_the_spec() {
     assert_eq!(char_class(&text, 18), Class::Other);
 }
 
-
 #[test]
 fn trainer_can_emit_version_two_control_tokens_without_changing_legacy_default() {
     let corpus = vec![
@@ -191,11 +191,17 @@ fn trainer_can_emit_version_two_control_tokens_without_changing_legacy_default()
             control.encode("before"),
             vec![call_id],
             control.encode("after"),
-        ].concat()
+        ]
+        .concat()
     );
     assert!(control.merges_txt().starts_with("#version: 2.0\n"));
     let rebuilt = Vocab::from_bin(&control.to_bin()).unwrap();
     assert_eq!(rebuilt.format_version(), 2);
     assert_eq!(rebuilt.special_tokens(), control.special_tokens());
-    assert_eq!(Vocab::from_json_and_merges(&control.vocab_json(), &control.merges_txt()).unwrap().format_version(), 2);
+    assert_eq!(
+        Vocab::from_json_and_merges(&control.vocab_json(), &control.merges_txt())
+            .unwrap()
+            .format_version(),
+        2
+    );
 }

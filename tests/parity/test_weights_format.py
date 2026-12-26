@@ -12,18 +12,20 @@ from brainlab.export.to_safetensors import load_metadata, load_model, save_model
 from brainlab.model.gpt import TransformerLM
 from brainlab.spec.config import load_model_spec
 
-D_MODEL = 1024
-N_LAYER = 16
-N_HEAD = 16
-N_KV_HEAD = 4
-HEAD_DIM = 64
-QKV_OUT = D_MODEL + 2 * N_KV_HEAD * HEAD_DIM
-HIDDEN = 1344
-VOCAB = 32768
-CONTEXT = 4096
-N_EXPERT = 8
-PARAM_TOTAL = 637_699_072
-MODEL_NAME = "brainlab-moe-640m"
+ACTIVE_SPEC = load_model_spec()
+D_MODEL = ACTIVE_SPEC.d_model
+N_LAYER = ACTIVE_SPEC.n_layers
+N_HEAD = ACTIVE_SPEC.n_heads
+N_KV_HEAD = ACTIVE_SPEC.n_kv_heads
+HEAD_DIM = ACTIVE_SPEC.head_dim
+Q_DIM = ACTIVE_SPEC.q_dim
+QKV_OUT = ACTIVE_SPEC.qkv_out
+HIDDEN = ACTIVE_SPEC.mlp_hidden
+VOCAB = ACTIVE_SPEC.vocab_size
+CONTEXT = ACTIVE_SPEC.context_len
+N_EXPERT = ACTIVE_SPEC.n_experts
+PARAM_TOTAL = ACTIVE_SPEC.param_count
+MODEL_NAME = ACTIVE_SPEC.name
 METADATA_KEYS = {
     "brainlab.spec_version",
     "brainlab.name",
@@ -35,30 +37,7 @@ METADATA_KEYS = {
 
 
 def spec_table() -> dict[str, tuple[int, ...]]:
-    table = {
-        "token_emb.weight": (VOCAB, D_MODEL),
-        "lm_head.weight": (VOCAB, D_MODEL),
-        "final_norm.weight": (D_MODEL,),
-    }
-    shared = {
-        "attn_norm.weight": (D_MODEL,),
-        "attn_qkv.weight": (QKV_OUT, D_MODEL),
-        "attn_proj.weight": (D_MODEL, D_MODEL),
-        "mlp_norm.weight": (D_MODEL,),
-        "mlp_router.weight": (N_EXPERT, D_MODEL),
-    }
-    expert = {
-        "mlp_gate.weight": (HIDDEN, D_MODEL),
-        "mlp_up.weight": (HIDDEN, D_MODEL),
-        "mlp_down.weight": (D_MODEL, HIDDEN),
-    }
-    for layer in range(N_LAYER):
-        for name, shape in shared.items():
-            table[f"layers.{layer}.{name}"] = shape
-        for slot in range(N_EXPERT):
-            for name, shape in expert.items():
-                table[f"layers.{layer}.experts.{slot}.{name}"] = shape
-    return table
+    return ACTIVE_SPEC.tensor_shapes()
 
 
 @pytest.fixture(scope="module")
@@ -108,7 +87,7 @@ def test_grouped_query_layout_is_asymmetric(exported) -> None:
     qkv = tensors["layers.0.attn_qkv.weight"]
     assert tuple(qkv.shape) == (QKV_OUT, D_MODEL), "qkv rows are q heads plus two kv heads, not three q heads"
     assert QKV_OUT != 3 * D_MODEL, "a symmetric 3d qkv row count means the v2 format regressed to v1"
-    assert tensors["layers.0.attn_proj.weight"].shape[0] == D_MODEL
+    assert tuple(tensors["layers.0.attn_proj.weight"].shape) == (D_MODEL, Q_DIM)
 
 
 def test_embeddings_are_untied(exported) -> None:

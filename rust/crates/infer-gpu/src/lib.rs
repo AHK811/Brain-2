@@ -347,18 +347,18 @@ impl AcceleratorEngine {
                 &normalized,
                 self.tensor(&(prefix.clone() + "attn_qkv.weight"))?,
             )?;
-            let d_model = self.spec.d_model;
+            let q_dim = self.spec.q_dim();
             let kv_width = self.spec.kv_width();
             let query = qkv
-                .narrow(1, 0, d_model)?
+                .narrow(1, 0, q_dim)?
                 .reshape((1, sequence, self.spec.n_heads, self.spec.head_dim))?
                 .transpose(1, 2)?;
             let key = qkv
-                .narrow(1, d_model, kv_width)?
+                .narrow(1, q_dim, kv_width)?
                 .reshape((1, sequence, self.spec.n_kv_heads, self.spec.head_dim))?
                 .transpose(1, 2)?;
             let value = qkv
-                .narrow(1, d_model + kv_width, kv_width)?
+                .narrow(1, q_dim + kv_width, kv_width)?
                 .reshape((1, sequence, self.spec.n_kv_heads, self.spec.head_dim))?
                 .transpose(1, 2)?;
 
@@ -367,7 +367,7 @@ impl AcceleratorEngine {
             let attended = self
                 .causal_attention(&query, &key, &value, sequence)?
                 .transpose(1, 2)?
-                .reshape((sequence, d_model))?;
+                .reshape((sequence, q_dim))?;
             let attention_update = self.linear(
                 &attended,
                 self.tensor(&(prefix.clone() + "attn_proj.weight"))?,

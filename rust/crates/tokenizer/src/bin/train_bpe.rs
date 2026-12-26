@@ -30,7 +30,8 @@ fn main() -> Result<()> {
         anyhow::bail!("no .txt files under {}", args.corpus.display());
     }
     let started = std::time::Instant::now();
-    let (vocab, stats) = train_bpe_with_control_tokens(&texts, args.vocab_size, args.control_tokens)?;
+    let (vocab, stats) =
+        train_bpe_with_control_tokens(&texts, args.vocab_size, args.control_tokens)?;
     let seconds = started.elapsed().as_secs_f64();
     vocab.save_dir(&args.out)?;
     let roundtrip_ok = texts

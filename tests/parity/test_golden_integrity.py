@@ -143,12 +143,13 @@ def test_flop_formulas_count_useful_work() -> None:
     half = dense / 2.0
     assert abs(attention.flops - half) / half < 2e-3, "counting masked pairs doubles attention GFLOP/s"
 
-    logits = 2.0 * 1024 * 1024 * 32768
-    assert logits == 68719476736.0, "the output projection is 68.7 GFLOP at 1x1024 for d_model 1024 and vocab 32768"
-
     from brainlab.spec.config import load_model_spec
 
     spec = load_model_spec()
+    logits = 2.0 * 1024 * spec.d_model * spec.vocab_size
+    assert logits == 137438953472.0, (
+        "the active 1x1024 output projection must account for its 65,536-row vocabulary head"
+    )
     forward = get_workload("forward_fp32_1x512").with_model(spec)
     expected = 2.0 * 512 * spec.forward_matmul_param_count + 2.0 * spec.n_layers * spec.n_heads * spec.head_dim * 512 * 513
     assert forward.flops == expected

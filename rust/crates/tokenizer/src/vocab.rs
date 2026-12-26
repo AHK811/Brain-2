@@ -387,7 +387,11 @@ impl Vocab {
     }
 
     pub fn merges_txt(&self) -> String {
-        let header = if self.format_version() == FORMAT_VERSION { "#version: 2.0\n" } else { "#version: 1.0\n" };
+        let header = if self.format_version() == FORMAT_VERSION {
+            "#version: 2.0\n"
+        } else {
+            "#version: 1.0\n"
+        };
         let mut out = String::from(header);
         for (left, right) in &self.merges {
             out.push_str(&format!("{left} {right}\n"));

@@ -112,6 +112,7 @@ mod tests {
             n_experts: 1,
             experts_per_token: 1,
             router_aux_loss_coef: 0.0,
+            router_z_loss_coef: 0.0,
             rms_norm_eps: 1e-6,
             rope_theta: 10000.0,
             dropout: 0.0,

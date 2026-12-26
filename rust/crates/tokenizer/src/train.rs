@@ -25,7 +25,11 @@ pub fn train_bpe_with_control_tokens(
     target_vocab: usize,
     include_control_tokens: bool,
 ) -> Result<(Vocab, TrainStats)> {
-    let special_count = if include_control_tokens { SPECIAL_TOKEN_COUNT } else { 2 };
+    let special_count = if include_control_tokens {
+        SPECIAL_TOKEN_COUNT
+    } else {
+        2
+    };
     ensure!(
         target_vocab > BYTE_TOKENS + special_count,
         "vocab must exceed 256 byte tokens plus the selected special-token suffix"

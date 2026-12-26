@@ -107,10 +107,7 @@ impl ModelSpec {
                 && self.n_experts > 0,
             "dimensions must be positive"
         );
-        ensure!(
-            self.q_dim() > 0,
-            "query projection width must be positive"
-        );
+        ensure!(self.q_dim() > 0, "query projection width must be positive");
         ensure!(
             self.n_heads.is_multiple_of(self.n_kv_heads),
             "n_heads must be divisible by n_kv_heads"
@@ -896,7 +893,7 @@ impl<'w> Engine<'w> {
     pub fn decode(&mut self, token: u32, logits_row: &mut [f32]) -> Result<()> {
         let weights = self.weights;
         let spec = &weights.spec;
-        let (d, heads, hd) = (spec.d_model, spec.n_heads, spec.head_dim);
+        let (d, heads, hd, q_dim) = (spec.d_model, spec.n_heads, spec.head_dim, spec.q_dim());
         ensure!(
             self.kv_len < spec.context_len,
             "kv cache full at {}",
@@ -959,7 +956,15 @@ impl<'w> Engine<'w> {
             self.attention_out = attention_out;
             profile::record("decode_rearrange", stamp);
             let proj = weights.layer_tensor(layer, "attn_proj.weight")?;
-            linear_tiled(&self.mixed[..q_dim], proj, &mut self.rms[..d], 1, q_dim, d, None)?;
+            linear_tiled(
+                &self.mixed[..q_dim],
+                proj,
+                &mut self.rms[..d],
+                1,
+                q_dim,
+                d,
+                None,
+            )?;
             for index in 0..d {
                 self.x[index] += self.rms[index];
             }
