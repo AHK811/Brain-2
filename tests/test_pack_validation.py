@@ -116,3 +116,14 @@ def test_token_shard_dtypes_are_explicitly_little_endian() -> None:
     assert PACK_DTYPE["uint32"].str == "<u4"
     assert READER_DTYPE["uint16"].str == "<u2"
     assert READER_DTYPE["uint32"].str == "<u4"
+
+
+def test_read_manifest_rejects_non_little_endian_token_shards(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    written = write_shards([np.asarray([1, 2, 3, 4], dtype=np.uint16)], tmp_path, "train", cfg)
+    manifest_path = written[0].with_suffix(".json")
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw["byte_order"] = "big"
+    manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="little-endian"):
+        read_manifest(manifest_path)

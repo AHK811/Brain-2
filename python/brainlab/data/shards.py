@@ -50,6 +50,8 @@ def read_manifest(manifest_path: Path) -> ShardInfo:
     dtype = raw.get("dtype")
     if not isinstance(dtype, str) or dtype not in TOKEN_DTYPE:
         raise ValueError(f"{manifest_path}: unsupported token dtype {dtype}")
+    if raw.get("byte_order", "little") != "little":
+        raise ValueError(f"{manifest_path}: token shards must be little-endian")
     bin_path = manifest_path.with_suffix(".bin")
     expected = n_tokens * TOKEN_DTYPE[dtype].itemsize
     if not bin_path.is_file():
