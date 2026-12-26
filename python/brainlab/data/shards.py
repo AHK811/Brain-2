@@ -12,7 +12,7 @@ import numpy as np
 
 from brainlab.data.pack import PackConfig, _sha256, split_shards, write_shards
 
-TOKEN_DTYPE = {"uint16": np.dtype(np.uint16), "uint32": np.dtype(np.uint32)}
+TOKEN_DTYPE = {"uint16": np.dtype("<u2"), "uint32": np.dtype("<u4")}
 MANIFEST_SUFFIX = ".json"
 
 

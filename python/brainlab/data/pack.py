@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-TOKEN_DTYPE = {"uint16": np.dtype(np.uint16), "uint32": np.dtype(np.uint32)}
+TOKEN_DTYPE = {"uint16": np.dtype("<u2"), "uint32": np.dtype("<u4")}
 
 
 def _positive_int(name: str, value: object) -> int:

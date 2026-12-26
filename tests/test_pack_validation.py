@@ -105,3 +105,14 @@ def test_read_manifest_rejects_invalid_sequence_metadata(tmp_path, changes, matc
     manifest_path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match=match):
         read_manifest(manifest_path)
+
+
+
+def test_token_shard_dtypes_are_explicitly_little_endian() -> None:
+    from brainlab.data.pack import TOKEN_DTYPE as PACK_DTYPE
+    from brainlab.data.shards import TOKEN_DTYPE as READER_DTYPE
+
+    assert PACK_DTYPE["uint16"].str == "<u2"
+    assert PACK_DTYPE["uint32"].str == "<u4"
+    assert READER_DTYPE["uint16"].str == "<u2"
+    assert READER_DTYPE["uint32"].str == "<u4"
