@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 TOKEN_DTYPE = {"uint16": np.dtype("<u2"), "uint32": np.dtype("<u4")}
+SHARD_WRITE_CHUNK_TOKENS = 1 << 20
 
 
 def _positive_int(name: str, value: object) -> int:
@@ -134,8 +135,8 @@ def write_shards(
             digest = hashlib.sha256()
             with bin_path.open("xb") as handle:
                 created.append(bin_path)
-                for start in range(0, n_tokens, 1 << 20):
-                    chunk = values[start : start + (1 << 20)]
+                for start in range(0, n_tokens, SHARD_WRITE_CHUNK_TOKENS):
+                    chunk = values[start : start + SHARD_WRITE_CHUNK_TOKENS]
                     little_endian = chunk.astype(TOKEN_DTYPE[cfg.dtype], copy=False)
                     raw = little_endian.tobytes(order="C")
                     handle.write(raw)

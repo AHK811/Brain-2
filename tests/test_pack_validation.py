@@ -177,11 +177,21 @@ def test_write_shards_rolls_back_files_on_manifest_write_failure(tmp_path, monke
 
 
 
-def test_write_shards_does_not_retain_serialized_payloads_during_preflight(tmp_path, monkeypatch) -> None:
-    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
-    shard = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+def test_write_shards_streams_across_chunk_boundary_and_checksums(tmp_path) -> None:
+    import hashlib
+
+    from brainlab.data.pack import SHARD_WRITE_CHUNK_TOKENS
+
+    n_tokens = SHARD_WRITE_CHUNK_TOKENS + 4
+    cfg = PackConfig(seq_len=2, shard_tokens=n_tokens, eos_id=65535)
+    shard = np.arange(n_tokens, dtype=np.uint16)
     written = write_shards([shard], tmp_path, "train", cfg)
-    assert np.fromfile(written[0], dtype="<u2").tolist() == [1, 2, 3, 4]
+    raw = written[0].read_bytes()
+    manifest = json.loads(written[0].with_suffix(".json").read_text(encoding="utf-8"))
+
+    assert np.frombuffer(raw, dtype="<u2").tolist() == shard.tolist()
+    assert manifest["n_tokens"] == n_tokens
+    assert manifest["sha256"] == hashlib.sha256(raw).hexdigest()
 
 
 def test_write_shards_rejects_non_json_metadata_before_creating_output(tmp_path) -> None:
