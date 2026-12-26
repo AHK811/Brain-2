@@ -209,12 +209,17 @@ def test_write_shards_rejects_non_json_metadata_before_creating_output(tmp_path)
 
 
 
-def test_write_shards_rejects_one_shot_iterators_before_creating_output(tmp_path) -> None:
+def test_write_shards_snapshots_reused_iterator_buffers(tmp_path) -> None:
     cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
-    valid = np.asarray([1, 2, 3, 4], dtype=np.uint16)
-    out_dir = tmp_path / "iterator-output"
+    reused = np.zeros(4, dtype=np.uint16)
 
-    with pytest.raises(TypeError, match="re-iterable"):
-        write_shards((item for item in [valid]), out_dir, "train", cfg)
+    def shard_stream():
+        reused[:] = [1, 2, 3, 4]
+        yield reused
+        reused[:] = [5, 6, 7, 8]
+        yield reused
 
-    assert not out_dir.exists()
+    written = write_shards(shard_stream(), tmp_path, "train", cfg)
+
+    assert np.fromfile(written[0], dtype="<u2").tolist() == [1, 2, 3, 4]
+    assert np.fromfile(written[1], dtype="<u2").tolist() == [5, 6, 7, 8]

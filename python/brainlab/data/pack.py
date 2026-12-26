@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from numbers import Integral
@@ -100,89 +101,101 @@ def write_shards(
         raise ValueError("split must be a non-empty string")
     if isinstance(start_index, (bool, np.bool_)) or not isinstance(start_index, Integral) or int(start_index) < 0:
         raise ValueError("start_index must be a non-negative integer")
-    if iter(shards) is shards:
-        raise TypeError("shards must be re-iterable; pass a sequence rather than a one-shot iterator")
     start_index = int(start_index)
     source_names = list(source_files)
     if any(not isinstance(item, str) for item in source_names):
         raise ValueError("source_files must contain only strings")
     if metadata is not None:
+        if not isinstance(metadata, dict):
+            raise ValueError("metadata must be a JSON object")
         # Fail on non-JSON metadata before creating the output directory.
         json.dumps(metadata, allow_nan=False)
 
-    # Preflight stores only destination paths and token counts, not token arrays
-    # or serialized payloads. The second pass re-reads one shard at a time.
-    prepared: list[tuple[Path, Path, int]] = []
-    for offset, shard in enumerate(shards):
-        index = start_index + offset
-        bin_path = out_dir / f"{index:06d}.bin"
-        manifest_path = bin_path.with_suffix(".json")
-        if bin_path.exists() or bin_path.is_symlink() or manifest_path.exists() or manifest_path.is_symlink():
-            raise FileExistsError(f"refusing to overwrite existing shard {bin_path}")
-        values = validate_token_array(shard, cfg.dtype, name=f"shard {index} token ids")
-        if values.size == 0 or values.size > cfg.shard_tokens or values.size % cfg.seq_len:
-            raise ValueError(
-                f"shard {index} must contain 1..{cfg.shard_tokens} tokens in whole {cfg.seq_len}-token sequences"
-            )
-        prepared.append((bin_path, manifest_path, int(values.size)))
+    # Snapshot each yielded shard to a temporary disk spool during preflight.
+    # This handles iterators that reuse a mutable array buffer without keeping
+    # a second corpus-sized payload in RAM. No final output path is touched
+    # until the complete iterable and all destination paths have been checked.
+    with tempfile.TemporaryDirectory(prefix="brainlab-shard-preflight-") as temporary:
+        spool_path = Path(temporary) / "shards.bin"
+        prepared: list[tuple[Path, Path, int, int, int, str]] = []
+        with spool_path.open("xb") as spool:
+            for offset, shard in enumerate(shards):
+                index = start_index + offset
+                bin_path = out_dir / f"{index:06d}.bin"
+                manifest_path = bin_path.with_suffix(".json")
+                if (
+                    bin_path.exists()
+                    or bin_path.is_symlink()
+                    or manifest_path.exists()
+                    or manifest_path.is_symlink()
+                ):
+                    raise FileExistsError(f"refusing to overwrite existing shard {bin_path}")
+                values = validate_token_array(shard, cfg.dtype, name=f"shard {index} token ids")
+                if values.size == 0 or values.size > cfg.shard_tokens or values.size % cfg.seq_len:
+                    raise ValueError(
+                        f"shard {index} must contain 1..{cfg.shard_tokens} tokens "
+                        f"in whole {cfg.seq_len}-token sequences"
+                    )
 
-    # No output path is created until every shard and destination is validated.
-    out_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    created: list[Path] = []
-    try:
-        for offset, shard in enumerate(shards):
-            if offset >= len(prepared):
-                raise ValueError("shard sequence changed after preflight")
-            bin_path, manifest_path, expected_tokens = prepared[offset]
-            values = validate_token_array(shard, cfg.dtype, name=f"shard {offset + start_index} token ids")
-            if (
-                values.size != expected_tokens
-                or values.size == 0
-                or values.size > cfg.shard_tokens
-                or values.size % cfg.seq_len
-            ):
-                raise ValueError(f"shard {offset + start_index} changed after preflight")
-
-            digest = hashlib.sha256()
-            with bin_path.open("xb") as handle:
-                created.append(bin_path)
-                for start in range(0, expected_tokens, SHARD_WRITE_CHUNK_TOKENS):
+                spool_offset = spool.tell()
+                digest = hashlib.sha256()
+                for start in range(0, int(values.size), SHARD_WRITE_CHUNK_TOKENS):
                     chunk = values[start : start + SHARD_WRITE_CHUNK_TOKENS]
                     little_endian = chunk.astype(TOKEN_DTYPE[cfg.dtype], copy=False)
                     raw = little_endian.tobytes(order="C")
-                    handle.write(raw)
+                    spool.write(raw)
                     digest.update(raw)
+                n_bytes = spool.tell() - spool_offset
+                prepared.append(
+                    (bin_path, manifest_path, int(values.size), spool_offset, n_bytes, digest.hexdigest())
+                )
 
-            manifest = {
-                "n_tokens": expected_tokens,
-                "seq_len": cfg.seq_len,
-                "dtype": cfg.dtype,
-                "split": split,
-                "byte_order": "little",
-                "row_major": True,
-                "source_files": source_names,
-                "sha256": digest.hexdigest(),
-            }
-            if metadata is not None:
-                manifest["metadata"] = metadata
-            manifest_text = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
-            with manifest_path.open("x", encoding="utf-8") as handle:
-                created.append(manifest_path)
-                handle.write(manifest_text)
-            written.append(bin_path)
+        if not prepared:
+            return []
 
-        if len(written) != len(prepared):
-            raise ValueError("shard sequence changed after preflight")
-    except BaseException:
-        # Do not leave an indexable partial dataset after a failed write.
-        for path in reversed(created):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        raise
-    return written
+        out_dir.mkdir(parents=True, exist_ok=True)
+        written: list[Path] = []
+        created: list[Path] = []
+        try:
+            with spool_path.open("rb") as spool:
+                for bin_path, manifest_path, n_tokens, spool_offset, n_bytes, checksum in prepared:
+                    with bin_path.open("xb") as handle:
+                        created.append(bin_path)
+                        spool.seek(spool_offset)
+                        remaining = n_bytes
+                        while remaining:
+                            block = spool.read(min(1 << 20, remaining))
+                            if not block:
+                                raise OSError(f"unexpected end of shard preflight spool for {bin_path}")
+                            handle.write(block)
+                            remaining -= len(block)
+
+                    manifest = {
+                        "n_tokens": n_tokens,
+                        "seq_len": cfg.seq_len,
+                        "dtype": cfg.dtype,
+                        "split": split,
+                        "byte_order": "little",
+                        "row_major": True,
+                        "source_files": source_names,
+                        "sha256": checksum,
+                    }
+                    if metadata is not None:
+                        manifest["metadata"] = metadata
+                    manifest_text = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
+                    with manifest_path.open("x", encoding="utf-8") as handle:
+                        created.append(manifest_path)
+                        handle.write(manifest_text)
+                    written.append(bin_path)
+        except BaseException:
+            # Do not leave an indexable partial dataset after a failed write.
+            for path in reversed(created):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+        return written
 
 
 def pack_and_write(
