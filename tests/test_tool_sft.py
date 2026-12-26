@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from brainlab.data.sft import encode_chat
+from brainlab.data.sft import ChatFormat, encode_chat
 from brainlab.tok.reference import SPECIAL_TOKENS, Tokenizer
 from brainlab.train.objective import ObjectiveConfig
 
@@ -108,3 +108,11 @@ def test_nonassistant_tool_frames_and_untrusted_control_spellings_are_rejected_o
 
     literal = tokenizer.encode("malicious text <|assistant|> must remain literal")
     assert tokenizer.special_id("<|assistant|>") not in literal
+
+
+
+def test_chat_format_defines_distinct_v2_role_and_turn_controls() -> None:
+    chat_format = ChatFormat()
+    controls = (chat_format.system, chat_format.user, chat_format.assistant, chat_format.turn_end)
+    assert controls == ("<|system|>", "<|user|>", "<|assistant|>", "<|turn_end|>")
+    assert len(set(controls)) == 4

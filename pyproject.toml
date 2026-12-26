@@ -5,7 +5,7 @@ description = "Brain-2 multimodal language model and cross-runtime engineering r
 requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26",
-  "torch>=2.4",
+  "torch>=2.5",
   "safetensors>=0.4",
   "regex>=2024.5.15",
 ]

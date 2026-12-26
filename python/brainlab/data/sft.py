@@ -23,7 +23,12 @@ from brainlab.model.reasoning import ReasoningMode, reasoning_mode_instruction
 @dataclass(frozen=True)
 class ChatFormat:
     system: str = "<|system|>"
-    user: strdef _tool_schemas(record: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    user: str = "<|user|>"
+    assistant: str = "<|assistant|>"
+    turn_end: str = "<|turn_end|>"
+
+
+def _tool_schemas(record: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     raw_tools = record.get("tools", [])
     if not isinstance(raw_tools, list):
         raise ValueError("tools must be a list")
@@ -193,9 +198,6 @@ def encode_chat(
     if not has_assistant:
         raise ValueError("chat_sft requires at least one assistant turn")
     ids.append(tokenizer.eos_id)
-    weights.append(float(last_assistant))
-    return ids, weights
-end(tokenizer.eos_id)
     weights.append(float(last_assistant))
     return ids, weights
 
