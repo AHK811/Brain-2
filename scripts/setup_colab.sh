@@ -93,11 +93,14 @@ IFS='|' read -r TORCH_NOW INSTALL_DEVICE <<< "$PROBE"
 run_required "upgrading pip" "$PYTHON" -m pip install --quiet --upgrade pip
 if [ "$TORCH_NOW" != "none" ] && [ "$FORCE_TORCH" != "1" ]; then
   if ! "$PYTHON" - <<'PY'
-import re
 import torch
 
-match = re.match(r"^(\\d+)\\.(\\d+)", str(torch.__version__))
-if match is None or tuple(map(int, match.groups())) < (2, 5):
+parts = torch.__version__.split("+")[0].split(".")
+try:
+    major_minor = (int(parts[0]), int(parts[1]))
+except (IndexError, ValueError):
+    raise SystemExit(1) from None
+if major_minor < (2, 5):
     raise SystemExit(1)
 PY
   then
@@ -117,7 +120,7 @@ if [ "$TORCH_NOW" = "none" ] || [ "$FORCE_TORCH" = "1" ]; then
     DEFAULT_INDEX="https://download.pytorch.org/whl/cu128"
     if [ "$FORCE_TORCH" = "1" ]; then
       case "$TORCH_PIN" in
-        2.4.*|2.5.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu124" ;;
+        2.5.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu124" ;;
         2.6.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu126" ;;
       esac
     fi
