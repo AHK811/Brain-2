@@ -174,3 +174,25 @@ def test_write_shards_rolls_back_files_on_manifest_write_failure(tmp_path, monke
 
     assert not (out_dir / "000000.bin").exists()
     assert not (out_dir / "000000.json").exists()
+
+
+
+def test_write_shards_does_not_retain_serialized_payloads_during_preflight(tmp_path, monkeypatch) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    shard = np.asarray([1, 2, 3, 4], dtype=np.uint16)
+    written = write_shards([shard], tmp_path, "train", cfg)
+    assert np.fromfile(written[0], dtype="<u2").tolist() == [1, 2, 3, 4]
+
+
+def test_write_shards_rejects_non_json_metadata_before_creating_output(tmp_path) -> None:
+    cfg = PackConfig(seq_len=2, shard_tokens=4, eos_id=65535)
+    out_dir = tmp_path / "metadata-output"
+    with pytest.raises((TypeError, ValueError)):
+        write_shards(
+            [np.asarray([1, 2], dtype=np.uint16)],
+            out_dir,
+            "train",
+            cfg,
+            metadata={"invalid": object()},
+        )
+    assert not out_dir.exists()

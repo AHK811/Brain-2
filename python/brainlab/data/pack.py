@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -99,54 +100,71 @@ def write_shards(
     if isinstance(start_index, (bool, np.bool_)) or not isinstance(start_index, Integral) or int(start_index) < 0:
         raise ValueError("start_index must be a non-negative integer")
     start_index = int(start_index)
-    if any(not isinstance(item, str) for item in source_files):
+    source_names = list(source_files)
+    if any(not isinstance(item, str) for item in source_names):
         raise ValueError("source_files must contain only strings")
+    if metadata is not None:
+        # Fail on non-JSON metadata before creating the output directory.
+        json.dumps(metadata, allow_nan=False)
 
-    # Validate every shard, destination and manifest before touching out_dir.
-    prepared: list[tuple[Path, Path, bytes, str]] = []
+    # Retain validated arrays/views, not serialized shard payloads. The caller
+    # already owns the packed stream; serializing all shards here would add a
+    # second full copy of a large corpus to peak memory.
+    prepared: list[tuple[Path, Path, np.ndarray, int]] = []
     for offset, shard in enumerate(shards):
         index = start_index + offset
         bin_path = out_dir / f"{index:06d}.bin"
         manifest_path = bin_path.with_suffix(".json")
-        if bin_path.exists() or manifest_path.exists():
+        if bin_path.exists() or bin_path.is_symlink() or manifest_path.exists() or manifest_path.is_symlink():
             raise FileExistsError(f"refusing to overwrite existing shard {bin_path}")
         values = validate_token_array(shard, cfg.dtype, name=f"shard {index} token ids")
         if values.size == 0 or values.size > cfg.shard_tokens or values.size % cfg.seq_len:
             raise ValueError(
                 f"shard {index} must contain 1..{cfg.shard_tokens} tokens in whole {cfg.seq_len}-token sequences"
             )
-        raw = values.astype(TOKEN_DTYPE[cfg.dtype].newbyteorder("<"), copy=False).tobytes(order="C")
-        manifest = {
-            "n_tokens": int(values.size),
-            "seq_len": cfg.seq_len,
-            "dtype": cfg.dtype,
-            "split": split,
-            "byte_order": "little",
-            "row_major": True,
-            "source_files": list(source_files),
-            "sha256": hashlib.sha256(raw).hexdigest(),
-        }
-        if metadata is not None:
-            manifest["metadata"] = metadata
-        manifest_text = json.dumps(manifest, indent=2, sort_keys=True)
-        prepared.append((bin_path, manifest_path, raw, manifest_text))
+        prepared.append((bin_path, manifest_path, values, int(values.size)))
 
+    # No output path is created until the complete iterable and all destinations
+    # have passed validation. Exclusive creation also protects against races.
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     created: list[Path] = []
     try:
-        for bin_path, manifest_path, raw, manifest_text in prepared:
-            # Exclusive creation closes the race between preflight and write.
+        for bin_path, manifest_path, values, n_tokens in prepared:
+            digest = hashlib.sha256()
             with bin_path.open("xb") as handle:
                 created.append(bin_path)
-                handle.write(raw)
+                for start in range(0, n_tokens, 1 << 20):
+                    chunk = values[start : start + (1 << 20)]
+                    little_endian = chunk.astype(TOKEN_DTYPE[cfg.dtype], copy=False)
+                    raw = little_endian.tobytes(order="C")
+                    handle.write(raw)
+                    digest.update(raw)
+
+            manifest = {
+                "n_tokens": n_tokens,
+                "seq_len": cfg.seq_len,
+                "dtype": cfg.dtype,
+                "split": split,
+                "byte_order": "little",
+                "row_major": True,
+                "source_files": source_names,
+                "sha256": digest.hexdigest(),
+            }
+            if metadata is not None:
+                manifest["metadata"] = metadata
+            manifest_text = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
             with manifest_path.open("x", encoding="utf-8") as handle:
                 created.append(manifest_path)
                 handle.write(manifest_text)
             written.append(bin_path)
-    except Exception:
+    except BaseException:
+        # Do not leave an indexable partial dataset after a failed write.
         for path in reversed(created):
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise
     return written
 
