@@ -1,6 +1,6 @@
 <!--
   Brain-2 | Repository README
-  Repository: https://github.com/AHK811/Brain-LAB-
+  Repository: https://github.com/AHK811/Brain-2
   Keep architecture values synchronized with spec/model_config.toml.
 -->
 
@@ -12,13 +12,13 @@
 
 **One model specification. Multiple implementations. Correctness before performance.**
 
-[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--LAB-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-LAB-)
+[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--2-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-2)
 [![Status](https://img.shields.io/badge/status-research%20%2F%20experimental-d97706?style=flat-square)](#project-status)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-reference%20implementation-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Rust](https://img.shields.io/badge/Rust-CPU%20&%20GPU%20inference-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
-[![Visiters](https://hits.sh/github.com/AHK811.svg?label=PROFILE%20VIEWS&style=for-the-badge&color=50C878)](https://github.com/AHK811/Karachi-Street-Stories.git) [![Total Stars](https://img.shields.io/github/stars/AHK811?affiliations=OWNER&style=for-the-badge&color=50C878&label=TOTAL%20STARS)](https://github.com/AHK811/Karachi-Street-Stories.git?tab=repositories)
+[![Repository views](https://hits.sh/github.com/AHK811/Brain-2.svg?label=REPOSITORY%20VIEWS&style=for-the-badge&color=50C878)](https://github.com/AHK811/Brain-2) [![Stars](https://img.shields.io/github/stars/AHK811/Brain-2?style=for-the-badge&color=50C878&label=STARS)](https://github.com/AHK811/Brain-2/stargazers)
 
 </div>
 
@@ -225,8 +225,8 @@ Brain-LAB/
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/AHK811/Brain-LAB-.git
-cd Brain-LAB-
+git clone https://github.com/AHK811/Brain-2.git
+cd Brain-2
 ```
 
 ### 2. Create a Python environment
@@ -591,16 +591,16 @@ For a useful issue or pull request, include:
 
 Useful entry points:
 
-- [Open an issue](https://github.com/AHK811/Brain-LAB-/issues)
-- [Open a pull request](https://github.com/AHK811/Brain-LAB-/pulls)
-- [View contributors](https://github.com/AHK811/Brain-LAB-/graphs/contributors)
+- [Open an issue](https://github.com/AHK811/Brain-2/issues)
+- [Open a pull request](https://github.com/AHK811/Brain-2/pulls)
+- [View contributors](https://github.com/AHK811/Brain-2/graphs/contributors)
 
 ### Contributors
 
 The contributor panel below is generated from the repository's GitHub contribution history and updates independently of this README.
 
 <p align="center">
-  <a href="https://github.com/AHK811/Brain-LAB-/graphs/contributors">
+  <a href="https://github.com/AHK811/Brain-2/graphs/contributors">
     <img src="https://contrib.rocks/image?repo=AHK811/Brain-2" alt="Brain-2 contributors" />
   </a>
 </p>
@@ -611,6 +611,6 @@ The contributor panel below is generated from the repository's GitHub contributi
 
 **Brain-2** · Research, implementation, and measurement.
 
-[GitHub repository](https://github.com/AHK811/Brain-LAB-) · [Issues](https://github.com/AHK811/Brain-LAB-/issues) · [Discussions](https://github.com/AHK811/Brain-LAB-/discussions)
+[GitHub repository](https://github.com/AHK811/Brain-2) · [Issues](https://github.com/AHK811/Brain-2/issues) · [Discussions](https://github.com/AHK811/Brain-2/discussions)
 
 </div>
