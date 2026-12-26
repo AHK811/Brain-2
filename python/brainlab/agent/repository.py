@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from brainlab.eval.tools import Tool, ToolError, ToolRunner
+from brainlab.security.secrets import redact_probable_secrets
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,7 @@ class RepositoryWorkspace:
             text = target.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
             raise ToolError("file is not valid UTF-8 text") from exc
-        return {"path": target.relative_to(self.root).as_posix(), "text": text}
+        return {"path": target.relative_to(self.root).as_posix(), "text": redact_probable_secrets(text)}
 
     def search_text(self, query: str, path: str = ".", limit: int = 30) -> dict[str, Any]:
         if not isinstance(query, str) or not query.strip() or len(query) > 500:
@@ -126,7 +127,7 @@ class RepositoryWorkspace:
                     continue
                 for number, line in enumerate(lines, 1):
                     if needle in line.casefold():
-                        matches.append({"path": candidate.relative_to(self.root).as_posix(), "line": number, "text": line[:1000]})
+                        matches.append({"path": candidate.relative_to(self.root).as_posix(), "line": number, "text": redact_probable_secrets(line[:1000])})
                         if len(matches) >= limit:
                             return {"matches": matches, "files_scanned": scanned, "truncated": True}
         return {"matches": matches, "files_scanned": scanned, "truncated": False}
@@ -145,7 +146,7 @@ class RepositoryWorkspace:
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ToolError(f"git inspection failed: {type(exc).__name__}") from exc
-        return {"exit_code": result.returncode, "output": (result.stdout + result.stderr)[:self.limits.max_result_bytes]}
+        return {"exit_code": result.returncode, "output": redact_probable_secrets((result.stdout + result.stderr)[:self.limits.max_result_bytes])}
 
     def git_status(self) -> dict[str, Any]:
         return self._git(["status", "--short", "--branch"])
@@ -205,11 +206,11 @@ class RepositoryWorkspace:
                 shell=False, check=False, capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=max(1, min(int(timeout), self.limits.command_timeout_seconds)),
             )
-            return {"exit_code": result.returncode, "output": (result.stdout + result.stderr)[-self.limits.max_result_bytes:], "timed_out": False}
+            return {"exit_code": result.returncode, "output": redact_probable_secrets((result.stdout + result.stderr)[-self.limits.max_result_bytes:]), "timed_out": False}
         except subprocess.TimeoutExpired as exc:
             stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-            return {"exit_code": None, "output": (stdout + stderr)[-self.limits.max_result_bytes:], "timed_out": True}
+            return {"exit_code": None, "output": redact_probable_secrets((stdout + stderr)[-self.limits.max_result_bytes:]), "timed_out": True}
 
 
 def create_repository_tool_runner(workspace: RepositoryWorkspace, *, max_calls: int = 12) -> ToolRunner:

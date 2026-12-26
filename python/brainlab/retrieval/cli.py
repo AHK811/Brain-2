@@ -17,30 +17,7 @@ EXCLUDED = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__
 DEFAULT_SUFFIXES = {".py", ".rs", ".toml", ".yaml", ".yml", ".json", ".md", ".txt", ".sh",
                     ".c", ".h", ".cpp", ".hpp", ".js", ".ts", ".tsx", ".jsx", ".sql", ".ps1", ".xml"}
 
-# Conservative high-confidence patterns. This is a safety filter, not a complete
-# secret scanner; run a dedicated scanner before indexing or publishing a repo.
-_SECRET_PATTERNS = tuple(re.compile(pattern) for pattern in (
-    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
-    r"\\bAKIA[0-9A-Z]{16}\\b",
-    r"\\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,})\\b",
-    r"\\bAIza[0-9A-Za-z_-]{30,}\\b",
-    r"\\bsk_live_[0-9A-Za-z]{16,}\\b",
-    r"\\bxox[baprs]-[0-9A-Za-z-]{20,}\\b",
-    r"(?i)\\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password|private[_-]?key)\\b\\s*[:=]\\s*[\"']?[A-Za-z0-9_+/=-]{20,}",
-))
-_PLACEHOLDER = re.compile(r"(?i)\\b(?:example|placeholder|changeme|your[_-]?(?:key|token|secret)|redacted|dummy)\\b")
-
-
-def contains_probable_secret(text: str) -> bool:
-    """Return true for high-confidence credential patterns, without returning matches."""
-    if not isinstance(text, str):
-        raise TypeError("secret scan input must be text")
-    for pattern in _SECRET_PATTERNS:
-        for match in pattern.finditer(text):
-            if not _PLACEHOLDER.search(match.group(0)):
-                return True
-    return False
-
+from brainlab.security.secrets import contains_probable_secret
 
 
 def _revision(root: Path) -> str | None:
