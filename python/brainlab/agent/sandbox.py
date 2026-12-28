@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import filecmp
 import errno
 import os
 import pty
@@ -23,8 +24,8 @@ _IMAGE_DIGEST = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{12,64}$")
 _SAFE_ID = re.compile(r"^[0-9a-f]{32}$")
 _EXCLUDED_DIRS = {
-    ".git", ".hg", ".svn", ".venv", "venv", "node_modules",
-    "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
+    ".git", ".hg", ".svn", ".venv", "venv", "node_modules", ".ssh", ".aws", ".azure",
+    ".kube", ".gnupg", ".docker", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
 }
 _SENSITIVE_NAMES = {
     ".env", ".npmrc", ".pypirc", ".netrc", ".git-credentials", "credentials", "credentials.json",
@@ -253,6 +254,7 @@ class SandboxManager:
             uid_gid = f"{os.getuid()}:{os.getgid()}"
             args = [
                 "run", "--detach", "--rm", "--name", name, "--pull=never",
+                "--label", "io.brain2.managed=true", "--label", "io.brain2.sandbox_id=" + sandbox_id,
                 "--network=none", "--read-only", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
                 "--pids-limit", str(self.limits.pids),
@@ -590,6 +592,8 @@ class SandboxManager:
         remaining = self.limits.artifact_bytes
         for relative in sorted(set(before) | set(after)):
             old_path, new_path = before.get(relative), after.get(relative)
+            if old_path is not None and new_path is not None and filecmp.cmp(old_path, new_path, shallow=False):
+                continue
             old = old_path.read_bytes() if old_path and old_path.stat().st_size <= self.limits.max_file_bytes else None
             new = new_path.read_bytes() if new_path and new_path.stat().st_size <= self.limits.max_file_bytes else None
             if old == new and old is not None:
