@@ -31,7 +31,7 @@ Example:
 
 brainlab-agent --model dist/brain2/model.safetensors --tokenizer-dir data/tokenizer-64k --workspace ./project --prompt "Inspect the project and run its tests" --sandbox-image registry.example/brain2-runner:2026-12@sha256:<digest>
 
-The agent adds these tools only when --sandbox-image is configured:
+The local and remote agent CLIs both accept --sandbox-image and add these tools only when it is configured:
 
 - sandbox_create
 - sandbox_exec

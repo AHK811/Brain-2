@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from brainlab.eval.tools import ToolRunner
+from brainlab.eval.tools import ToolError, ToolRunner
 from brainlab.security.secrets import redact_probable_secrets
 
 
@@ -320,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         result["retrieval_sources"] = retrieval_sources
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0
-    except RemoteAgentError as exc:
+    except (RemoteAgentError, ToolError) as exc:
         print(f"brainlab-agent-remote: {exc}", file=sys.stderr)
         return 2
 
