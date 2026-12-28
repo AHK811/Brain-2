@@ -76,3 +76,41 @@ def test_cached_generation_matches_full_sequence() -> None:
 def test_invalid_cell_count_is_rejected() -> None:
     with pytest.raises(ValueError, match="divisible"):
         LoopedTransformerLM(tiny_spec(), n_unique_cells=3)
+
+
+def test_gradient_checkpointed_forward_backpropagates() -> None:
+    model = LoopedTransformerLM(
+        tiny_spec(), n_unique_cells=2, gradient_checkpoint=True
+    ).train()
+    ids = torch.randint(0, model.spec.vocab_size, (1, 5))
+    targets = torch.randint(0, model.spec.vocab_size, (1, 5))
+    _logits, loss = model(ids, targets)
+    loss.backward()
+    assert model.cells[0].attn.qkv.weight.grad is not None
+
+
+def test_cached_generation_rejects_malformed_and_mixed_dtype_caches() -> None:
+    model = LoopedTransformerLM(tiny_spec(), n_unique_cells=2).eval()
+    ids = torch.randint(0, model.spec.vocab_size, (1, 3))
+    _logits, cache = model.forward_cached(ids[:, :1])
+
+    malformed = list(cache)
+    malformed[0] = (cache[0][0].squeeze(0), cache[0][1].squeeze(0))
+    with pytest.raises(ValueError, match="B,H,T,D"):
+        model.forward_cached(ids[:, 1:2], malformed)
+
+    mixed_dtype = list(cache)
+    mixed_dtype[-1] = (
+        cache[-1][0].to(torch.float64),
+        cache[-1][1].to(torch.float64),
+    )
+    with pytest.raises(ValueError, match="consistent"):
+        model.forward_cached(ids[:, 1:2], mixed_dtype)
+
+
+def test_empty_batch_and_invalid_gate_initialization_are_rejected() -> None:
+    with pytest.raises(ValueError, match="loop_gate_init"):
+        LoopedTransformerLM(tiny_spec(), n_unique_cells=2, loop_gate_init=100.0)
+    model = LoopedTransformerLM(tiny_spec(), n_unique_cells=2)
+    with pytest.raises(ValueError, match="B >= 1"):
+        model(torch.empty((0, 4), dtype=torch.long))
