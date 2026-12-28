@@ -27,7 +27,7 @@ _EXCLUDED_DIRS = {
     "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
 }
 _SENSITIVE_NAMES = {
-    ".env", ".npmrc", ".pypirc", "credentials", "credentials.json",
+    ".env", ".npmrc", ".pypirc", ".netrc", ".git-credentials", "credentials", "credentials.json",
     "id_rsa", "id_ed25519", "authorized_keys", "known_hosts",
 }
 _SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore"}
@@ -172,6 +172,9 @@ class SandboxManager:
         result = self._host(["info", "--format", "{{.Host.Security.Rootless}}"], timeout=20)
         if result.stdout.strip().lower() != "true":
             raise ToolError("Podman must be configured in rootless mode; refusing privileged runtime")
+        cgroups = self._host(["info", "--format", "{{.Host.CgroupsVersion}}"], timeout=20)
+        if cgroups.stdout.strip().lower() != "v2":
+            raise ToolError("rootless Podman with cgroups v2 is required to enforce sandbox resource limits")
 
     @staticmethod
     def _sensitive(relative: str) -> bool:
@@ -616,6 +619,14 @@ class SandboxManager:
             "remaining_diff_bytes": remaining,
             "artifacts": rows[:100],
         }
+
+    def close_all(self) -> None:
+        """Best-effort teardown for normal CLI shutdown and atexit cleanup."""
+        for sandbox_id in list(self._sandboxes):
+            try:
+                self.destroy(sandbox_id)
+            except ToolError:
+                self._sandboxes.pop(sandbox_id, None)
 
     def destroy(self, sandbox_id: str) -> dict[str, Any]:
         record = self._sandbox(sandbox_id)
