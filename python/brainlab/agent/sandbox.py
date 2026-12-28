@@ -7,7 +7,6 @@ import pty
 import re
 import selectors
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
@@ -17,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from brainlab.eval.tools import Tool, ToolError, ToolRunner
-from brainlab.security.secrets import redact_probable_secrets
+from brainlab.security.secrets import contains_probable_secret, redact_probable_secrets
 
 
 _IMAGE_DIGEST = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
@@ -219,10 +218,17 @@ class SandboxManager:
                     if total > self.limits.max_workspace_bytes:
                         raise ToolError("workspace snapshot exceeded the configured byte limit")
                     target = dst / entry.name
-                    with open(entry.path, "rb") as reader, open(target, "xb") as writer:
-                        shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                    raw = Path(entry.path).read_bytes()
+                    try:
+                        decoded = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        decoded = None
+                    if decoded is not None and contains_probable_secret(decoded):
+                        raise ToolError(f"workspace snapshot rejected a probable secret in: {rel_text}")
+                    with open(target, "xb") as writer:
+                        writer.write(raw)
                     mode = entry.stat(follow_symlinks=False).st_mode & 0o777
-                    target.chmod(mode & 0o755)
+                    target.chmod((mode & 0o755) | 0o600)
         try:
             visit(source, destination, PurePosixPath())
         except Exception:
@@ -252,7 +258,7 @@ class SandboxManager:
                 "--ipc=none", "--uts=private",
                 "--ulimit", "nofile=1024:1024",
                 "--ulimit", "core=0",
-                "--tmpfs", f"/tmp:rw,noexec,nosuid,nodev,size={self.limits.tmpfs_mb}m",
+                "--tmpfs", f"/tmp:rw,nosuid,nodev,size={self.limits.tmpfs_mb}m",
                 "--userns=keep-id", "--user", uid_gid,
                 "--mount", f"type=bind,src={workspace},dst=/workspace,rw",
                 "--workdir=/workspace",
@@ -300,7 +306,7 @@ class SandboxManager:
             raise ToolError("cwd must be a non-empty workspace-relative POSIX path")
         relative = PurePosixPath(cwd)
         if relative.is_absolute() or any(part in {"..", ""} for part in relative.parts):
-            raise ToolError("cwd must remain inside the sandbox workspace")
+            raise ToolError("cwd must be a relative path that remains inside the sandbox workspace")
         target = record.workspace.joinpath(*relative.parts).resolve(strict=True)
         try:
             target.relative_to(record.workspace)
@@ -318,7 +324,7 @@ class SandboxManager:
         total = 0
         for arg in argv:
             if not isinstance(arg, str) or "\x00" in arg or len(arg) > 4096:
-                raise ToolError("each argv element must be text of at most 4096 characters")
+                raise ToolError("each argv element must be NUL-free text of at most 4096 characters")
             total += len(arg.encode("utf-8"))
             checked.append(arg)
         if total > 16_384:

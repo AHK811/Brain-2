@@ -78,9 +78,9 @@ def test_argv_and_working_directory_validation(tmp_path: Path) -> None:
     manager = manager_for(tmp_path)
     with pytest.raises(ToolError, match="argv"):
         manager._argv([])
-    with pytest.raises(ToolError, match="NUL"):
+    with pytest.raises(ToolError, match="NUL-free"):
         manager._argv(["python\x00"])
-    with pytest.raises(ToolError, match="relative"):
+    with pytest.raises(ToolError, match="relative path"):
         manager._cwd(type("Record", (), {"workspace": tmp_path})(), "/etc")
 
 
@@ -144,3 +144,14 @@ def test_tool_runner_exposes_typed_sandbox_operations(tmp_path: Path) -> None:
         "sandbox_write_session", "sandbox_read_session",
         "sandbox_close_session", "sandbox_collect_artifacts", "sandbox_destroy",
     } == set(runner.registry)
+
+
+def test_workspace_snapshot_rejects_probable_secrets(tmp_path: Path) -> None:
+    workspace = tmp_path / "source"
+    workspace.mkdir()
+    (workspace / "settings.py").write_text(
+        "API_TOKEN = 'ghp_" + "A" * 36 + "'\n", encoding="utf-8"
+    )
+    manager = manager_for(tmp_path)
+    with pytest.raises(ToolError, match="probable secret"):
+        manager._copy_workspace(workspace, tmp_path / "snapshot")
