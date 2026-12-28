@@ -350,7 +350,7 @@ def test_artifact_archive_rejects_nul_in_member_name(tmp_path: Path, monkeypatch
             return False
 
         def __iter__(self):
-            yield SimpleNamespace(name="bad\\x00name")
+            yield SimpleNamespace(name="bad\x00name")
 
     monkeypatch.setattr(tarfile, "open", lambda **kwargs: FakeArchive())
     with pytest.raises(ToolError, match="invalid path"):

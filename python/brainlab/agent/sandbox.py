@@ -390,6 +390,10 @@ class SandboxManager:
         descriptor = process.stdout.fileno()
 
         class TimedPipeReader:
+            def close(self) -> None:
+                # The process pipe is owned by _copy_container_workspace's finally block.
+                return None
+
             def read(self, size: int = -1) -> bytes:
                 if size == 0:
                     return b""
