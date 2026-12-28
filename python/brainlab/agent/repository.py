@@ -379,7 +379,9 @@ class RepositoryWorkspace:
             return {"exit_code": None, "output": redact_probable_secrets((stdout + stderr)[-self.limits.max_result_bytes:]), "timed_out": True}
 
 
-def create_repository_tool_runner(workspace: RepositoryWorkspace, *, max_calls: int = 12) -> ToolRunner:
+def create_repository_tool_runner(
+    workspace: RepositoryWorkspace, *, max_calls: int = 12, include_test_execution: bool = True
+) -> ToolRunner:
     tools = {
         "repo_list_files": Tool(lambda path=".", limit=100: workspace.list_files(path, limit), {
             "type": "object", "properties": {"path": {"type": "string", "maxLength": 512}, "limit": {"type": "integer"}},
@@ -434,4 +436,6 @@ def create_repository_tool_runner(workspace: RepositoryWorkspace, *, max_calls: 
             "required": [], "additionalProperties": False,
         }),
     }
+    if not include_test_execution:
+        tools.pop("repo_run_tests")
     return ToolRunner(tools, max_calls=max_calls, max_call_bytes=140_000, max_result_bytes=workspace.limits.max_result_bytes)
