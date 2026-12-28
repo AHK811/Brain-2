@@ -17,17 +17,24 @@ Do not collapse these responsibilities into a single model prompt. The model is 
 Existing implementation:
 - Structured tool generation with a constrained JSON grammar in the generation path.
 - ToolRunner validates registered tool names and closed JSON argument schemas.
-- Repository tools support bounded file listing, reading, searching, git status/diff, approved file writes, approved multi-file edits, and approved pytest execution.
-- Local and remote agent entry points exist.
+- Repository tools support bounded file listing, reading, searching, git status/diff, approved file writes, and approved multi-file edits.
+- Local and remote agent entry points exist and can opt into an isolated terminal runtime.
+- The sandbox runtime provides eight typed tools for container creation, argv-based process execution, interactive PTY sessions, session I/O/closure, artifact collection, and destruction.
+- The sandbox uses rootless Podman, a digest-pinned registry image or immutable local image ID, network-disabled execution, a read-only container root, a copied workspace, dropped capabilities, no-new-privileges, cgroups-v2 CPU/memory/PID limits, time/output limits, and session limits.
+- The local and remote agent CLIs omit the direct host pytest tool; sandbox execution is the supported CLI path.
 - RAG context and probable-secret redaction exist.
 - SFT records support assistant tool-call traces, with tool results inserted as context rather than trained as assistant targets.
 
 Important limitations:
-- The repository agent has no general-purpose terminal tool or interactive PTY/session API.
-- The current pytest runner starts a subprocess with shell disabled and restricts the requested path to tests/, but it does not run inside a container or VM security boundary. Test code can still exercise permissions available to the agent process.
-- The SFT trace format currently supports one outstanding tool call in an assistant turn; the remote agent also disables parallel tool calls.
-- Existing tools are repository-centric. Security scanning, dependency analysis, artifact inspection, and incident-response evidence workflows need explicit tool contracts.
-- Recurrent model experiments and agent-runtime work should remain separate branches until each is validated.
+- The sandbox is opt-in and currently Linux/POSIX plus rootless Podman/cgroups-v2 dependent. It is a rootless container, not a microVM or a multi-tenant production boundary.
+- Network is disabled inside the container. Dependencies must be preinstalled in the trusted runner image or supplied locally.
+- The current runtime copies the workspace and returns diffs; it does not automatically apply the diff to the host checkout.
+- Workspace secret detection is heuristic. The runtime rejects common credential paths, symlinks, and probable plaintext secrets, but does not replace a dedicated secret scanner.
+- The RepositoryWorkspace API still contains a host pytest subprocess method for non-CLI callers; the local and remote agent CLIs deliberately do not register it.
+- The SFT trace format supports one outstanding tool call in an assistant turn; the remote agent also disables parallel tool calls.
+- Dedicated static-analysis, dependency-advisory, SBOM, configuration-audit, and incident-response tools are still to be added.
+- The agent does not yet implement the complete host-owned task state machine described below.
+- Recurrent model experiments and agent-runtime work remain independent until each is validated.
 
 ## Target system architecture
 
@@ -88,13 +95,13 @@ Workspace tools:
 - repo.apply_patch or repo.apply_file_batch
 
 Sandbox lifecycle:
-- sandbox.create: create a disposable isolated workspace from a selected repository snapshot.
-- sandbox.exec: execute a process using an argv array, working directory relative to the sandbox, bounded timeout, bounded output, and an explicit environment allowlist.
-- sandbox.open_terminal: create a PTY session inside the same disposable sandbox for interactive programs.
-- sandbox.write_terminal: send input to an existing session ID only.
-- sandbox.read_terminal: return newly observed output and process status.
-- sandbox.terminate: kill the process group and close the session.
-- sandbox.collect_artifacts: return bounded logs, patches, test reports, and declared outputs.
+- sandbox_create: create a disposable workspace copy in a rootless container.
+- sandbox_exec: execute an argv array with a workspace-relative cwd, bounded timeout, and bounded output.
+- sandbox_open_session: create a PTY shell session inside the container.
+- sandbox_write_session / sandbox_read_session: exchange bounded terminal input and output.
+- sandbox_close_session: close the interactive PTY session.
+- sandbox_collect_artifacts: return bounded text diffs without modifying the host checkout.
+- sandbox_destroy: remove the container and copied workspace.
 
 Do not accept an unrestricted command string that is passed to a host shell. Do not provide host paths, host environment variables, host credentials, or the container runtime socket to the model.
 
@@ -111,7 +118,7 @@ Network tools must be a separate capability family. They require an explicit sco
 
 ### D. Execution security requirements
 
-Initial implementation should use a disposable rootless container or stronger isolation technology. For untrusted repositories or multi-user services, evaluate a microVM or a hardened sandbox runtime rather than assuming a conventional container alone is a sufficient boundary.
+The initial opt-in implementation uses a disposable rootless Podman container. The base image is chosen by the host and pinned by digest or immutable local image ID; the model cannot select images, mounts, runtime flags, or network policy. For untrusted repositories, multi-user services, or a production execution service, evaluate a microVM or stronger isolation rather than treating this first container implementation as a sufficient boundary.
 
 Minimum controls:
 - Non-root UID/GID and dropped Linux capabilities.
@@ -129,7 +136,7 @@ Minimum controls:
 
 Keep the authoritative repository untouched during execution: create a worktree or snapshot in the sandbox, then present a diff. Apply changes to the host checkout only through an explicit, separately authorized patch operation.
 
-Test execution is code execution. Moving pytest into a sandbox is a prerequisite to broadening its permissions.
+Test execution is code execution. The local and remote agent CLIs now omit the host-side pytest tool and expose execution only through the opt-in sandbox. The underlying repository helper remains available to direct non-CLI callers, so those callers must not enable it for untrusted code.
 
 ### E. Defensive cybersecurity boundaries
 
@@ -277,8 +284,8 @@ Use matched data, training tokens, compute, and agent harness. Promote recurrenc
 ## Implementation roadmap
 
 1. Baseline: freeze a checkpoint and capture model-only and agent-level scores.
-2. Secure execution: create a disposable sandbox service and move test execution into it before exposing terminal sessions.
-3. Terminal interface: add session lifecycle, process controls, resource budgets, and structured observations.
+2. Secure execution: review and validate the existing opt-in Podman sandbox against the actual target Linux host; close the remaining disk-quota, process-tree cleanup, and audit-logging gaps before production use.
+3. Terminal interface: the initial argv execution and interactive PTY lifecycle are implemented; harden session supervision, expiry cleanup, and integration testing.
 4. Agent controller: add explicit task state, scoped permissions, bounded retries, and mandatory verification.
 5. Defensive tools: add static analysis, dependency/secret scans, SBOM, configuration checks, and evidence-based log triage.
 6. Data: build provenance-tracked coding, tool-use, and defensive-security trajectories.
