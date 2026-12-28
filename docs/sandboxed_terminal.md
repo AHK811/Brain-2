@@ -15,7 +15,7 @@ The runtime refuses non-rootless Podman, cgroups v1, mutable image tags, symlink
 
 ## Build and pin a runner image
 
-Create a runner image as part of your trusted environment build. The repository includes sandbox/Containerfile and scripts/build_sandbox_image.sh, which builds a basic Python, C/C++, Rust, JavaScript and static-analysis image. Supply a trusted base image pinned by digest. The build script pulls that exact base digest and prints the resulting local immutable image ID. It requires rootless Podman and cgroups v2. Extend the Containerfile only with reviewed tools and dependencies; never bake credentials into the image.
+Create a runner image as part of your trusted environment build. The repository includes sandbox/Containerfile and scripts/build_sandbox_image.sh, which builds a basic Python, C/C++, Rust, JavaScript and static-analysis image. Supply a trusted base image pinned by digest. The build script pulls that exact base digest and prints the resulting local immutable image ID. Run it with bash scripts/build_sandbox_image.sh registry.example/python:3.12-slim@sha256:<64-hex-digest>. It requires rootless Podman and cgroups v2. Extend the Containerfile only with reviewed tools and dependencies; never bake credentials into the image.
 
 Tag and push the image through your normal trusted image pipeline, then resolve and record its immutable sha256 digest. The agent accepts an image reference such as:
 

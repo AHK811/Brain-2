@@ -260,7 +260,7 @@ class SandboxManager:
                 "--pids-limit", str(self.limits.pids),
                 "--memory", self.limits.memory,
                 "--cpus", str(self.limits.cpus),
-                "--ipc=none", "--uts=private",
+                "--ipc=private", "--uts=private",
                 "--ulimit", "nofile=1024:1024",
                 "--ulimit", "core=0",
                 "--tmpfs", f"/tmp:rw,nosuid,nodev,size={self.limits.tmpfs_mb}m",
