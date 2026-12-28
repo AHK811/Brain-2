@@ -1,4 +1,5 @@
 from brainlab.model.gpt import TransformerLM
+from brainlab.model.recurrent import LoopedTransformerLM
 from brainlab.model.layers import RMSNorm, SwiGLUMLP, TransformerBlock, apply_rope, rope_table, rotate_half
 from brainlab.model.multimodal import (
     BrainMultimodalLM,
@@ -10,6 +11,7 @@ from brainlab.model.reasoning import ReasoningBudget, ReasoningMode, resolve_rea
 
 __all__ = [
     "TransformerLM",
+    "LoopedTransformerLM",
     "BrainMultimodalLM",
     "MediaConditionedView",
     "ModalityResampler",
