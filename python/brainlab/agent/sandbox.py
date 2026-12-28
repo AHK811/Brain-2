@@ -20,7 +20,7 @@ from brainlab.eval.tools import Tool, ToolError, ToolRunner
 from brainlab.security.secrets import contains_probable_secret, redact_probable_secrets
 
 
-_IMAGE_DIGEST = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
+_IMAGE_DIGEST = re.compile(r"^(?:sha256:[0-9a-f]{64}|.+@sha256:[0-9a-f]{64})$")
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{12,64}$")
 _SAFE_ID = re.compile(r"^[0-9a-f]{32}$")
 _EXCLUDED_DIRS = {
@@ -269,7 +269,11 @@ class SandboxManager:
                 "--workdir=/workspace",
                 "--env", "HOME=/tmp",
                 "--env", "TMPDIR=/tmp",
-                "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "--env", "CARGO_HOME=/tmp/cargo",
+                "--env", "RUSTUP_HOME=/opt/rustup",
+                "--env", "PYTHONUSERBASE=/tmp/pyuser",
+                "--env", "PIP_CACHE_DIR=/tmp/pip-cache",
+                "--env", "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "--entrypoint", "/bin/sleep",
                 self.image_ref, "infinity",
             ]
