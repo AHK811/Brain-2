@@ -170,6 +170,7 @@ fn matmul_matches_golden() {
 }
 
 #[test]
+#[ignore = "full-model CPU parity; run .github/workflows/full-model-parity.yml"]
 fn forward_matches_golden_when_model_present() {
     let Some(set) = golden_set() else { return };
     let model_path = match set.model_path() {
@@ -221,6 +222,7 @@ fn forward_matches_golden_when_model_present() {
 }
 
 #[test]
+#[ignore = "full-model CPU parity; run .github/workflows/full-model-parity.yml"]
 fn cached_decode_matches_full_forward() {
     let Some(set) = golden_set() else { return };
     let model_path = match set.model_path() {
@@ -442,6 +444,7 @@ fn tiled_linear_matches_dot_linear_on_odd_shapes() {
 }
 
 #[test]
+#[ignore = "full-model CPU parity; run .github/workflows/full-model-parity.yml"]
 fn prefill_last_row_matches_the_all_row_path() {
     let Some(set) = golden_set() else { return };
     let model_path = match set.model_path() {
