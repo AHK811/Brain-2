@@ -133,7 +133,7 @@ def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch
             os.write(write_fd, _tar_archive([("new.py", b"print('new')\\n")]))
             os.close(write_fd)
             self.stdout = os.fdopen(read_fd, "rb")
-            self.pid = os.getpid()
+            self.pid = 2_000_000_000
             self.returncode = 0
 
         def wait(self, timeout=None):
