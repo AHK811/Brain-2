@@ -695,8 +695,14 @@ class SandboxManager:
                 old_path, new_path = before.get(relative), after.get(relative)
                 if old_path is not None and new_path is not None and filecmp.cmp(old_path, new_path, shallow=False):
                     continue
-                old = old_path.read_bytes() if old_path and old_path.stat().st_size <= self.limits.max_file_bytes else None
-                new = new_path.read_bytes() if new_path and new_path.stat().st_size <= self.limits.max_file_bytes else None
+                old = (
+                    b"" if old_path is None else
+                    old_path.read_bytes() if old_path.stat().st_size <= self.limits.max_file_bytes else None
+                )
+                new = (
+                    b"" if new_path is None else
+                    new_path.read_bytes() if new_path.stat().st_size <= self.limits.max_file_bytes else None
+                )
                 if old == new and old is not None:
                     continue
                 changed_files += 1
