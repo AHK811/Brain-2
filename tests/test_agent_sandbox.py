@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import io
 import os
-import shutil
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 
@@ -104,6 +105,16 @@ def test_rootless_podman_is_mandatory(tmp_path: Path, monkeypatch) -> None:
         )
 
 
+def _tar_archive(entries: list[tuple[str, bytes]]) -> bytes:
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        for name, value in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(value)
+            archive.addfile(info, io.BytesIO(value))
+    return output.getvalue()
+
+
 def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch) -> None:
     manager = manager_for(tmp_path)
     commands = []
@@ -113,14 +124,26 @@ def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch
         commands.append(command)
         if command[1] == "run":
             return subprocess.CompletedProcess(command, 0, container_id + "\\n", "")
-        if command[1] == "cp" and str(command[2]).startswith(container_id + ":"):
-            export_dir = Path(command[3])
-            record = next(iter(manager._sandboxes.values()))
-            shutil.copytree(record.baseline, export_dir, dirs_exist_ok=True)
-            (export_dir / "new.py").write_text("print('new')\\n", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    class FakePipeProcess:
+        def __init__(self, command, **kwargs):
+            commands.append(command)
+            read_fd, write_fd = os.pipe()
+            os.write(write_fd, _tar_archive([("new.py", b"print('new')\\n")]))
+            os.close(write_fd)
+            self.stdout = os.fdopen(read_fd, "rb")
+            self.pid = os.getpid()
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
     monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", FakePipeProcess)
     created = manager.create()
     assert created["status"] == "created"
     assert created["network"] == "disabled"
@@ -135,19 +158,21 @@ def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch
     workspace_mount = command[tmpfs_indexes[1] + 1]
     assert workspace_mount.startswith("/workspace:rw,")
     assert "size=256000000" in workspace_mount
-    assert "nr_inodes=20128" in workspace_mount
+    assert "nr_inodes=20129" in workspace_mount
     assert not any(str(arg).startswith("type=bind,src=") for arg in command)
     assert "registry.example/brain2-runner:stable@sha256:" + "a" * 64 in command
     assert any(
         item[1] == "cp" and item[2].endswith("/.") and item[3] == container_id + ":/workspace/"
         for item in commands
     )
+    assert any(item[1] == "cp" and item[-1] == "-" for item in commands)
 
     record = manager._sandbox(created["sandbox_id"])
     assert not (record.root / "workspace").exists(), "the host seed copy should be removed after copy-in"
     artifacts = manager.collect_artifacts(created["sandbox_id"])
     assert artifacts["changed_files"] == 1
     assert artifacts["artifacts"][0]["path"] == "new.py"
+    assert artifacts["artifacts"][0]["status"] == "added"
     assert "+print('new')" in artifacts["artifacts"][0]["diff"]
 
     destroyed = manager.destroy(created["sandbox_id"])
@@ -260,3 +285,50 @@ def test_sandbox_cwd_allows_directories_created_inside_container(tmp_path: Path)
     assert manager._cwd(record, "build/generated") == "/workspace/build/generated"
     with pytest.raises(ToolError, match="relative path"):
         manager._cwd(record, "../outside")
+
+
+
+def test_artifact_archive_streams_regular_files_into_private_stage(tmp_path: Path) -> None:
+    manager = manager_for(tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    archive = io.BytesIO(_tar_archive([("src/new.py", b"print('ok')\\n")]))
+    omitted = manager._extract_workspace_archive(archive, stage)
+
+    assert omitted == []
+    assert (stage / "src" / "new.py").read_bytes() == b"print('ok')\\n"
+
+
+def test_artifact_archive_rejects_oversized_sparse_file_before_reading_data(tmp_path: Path) -> None:
+    manager = manager_for(tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    header = tarfile.TarInfo("huge.bin")
+    header.size = manager.limits.max_workspace_bytes + 1
+    archive = io.BytesIO(
+        header.tobuf(tarfile.USTAR_FORMAT, "utf-8", "surrogateescape") + (b"\\0" * 1024)
+    )
+
+    with pytest.raises(ToolError, match="byte limit"):
+        manager._extract_workspace_archive(archive, stage)
+    assert not stage.exists()
+
+
+def test_artifact_archive_rejects_symlinks_and_path_traversal(tmp_path: Path) -> None:
+    manager = manager_for(tmp_path)
+    for name, symlink in (("link", True), ("../escape", False)):
+        output = io.BytesIO()
+        with tarfile.open(fileobj=output, mode="w") as archive:
+            info = tarfile.TarInfo(name)
+            if symlink:
+                info.type = tarfile.SYMTYPE
+                info.linkname = "../../etc/passwd"
+                archive.addfile(info)
+            else:
+                info.size = 1
+                archive.addfile(info, io.BytesIO(b"x"))
+        stage = tmp_path / ("stage-" + str(len(list(tmp_path.iterdir()))))
+        stage.mkdir()
+        with pytest.raises(ToolError):
+            manager._extract_workspace_archive(io.BytesIO(output.getvalue()), stage)
+        assert not stage.exists()
