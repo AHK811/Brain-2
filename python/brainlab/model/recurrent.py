@@ -81,7 +81,7 @@ class LoopedTransformerLM(nn.Module):
                     nn.init.zeros_(module.bias)
             elif isinstance(module, nn.Embedding):
                 nn.init.normal_(module.weight, mean=0.0, std=std)
-        residual_std = std / math.sqrt(2 * self.n_unique_cells)
+        residual_std = std / math.sqrt(2 * self.spec.residual_scale_layers)
         for cell in self.cells:
             nn.init.normal_(cell.attn.proj.weight, mean=0.0, std=residual_std)
             experts = getattr(cell.mlp, "experts", (cell.mlp,))
