@@ -471,7 +471,11 @@ class SandboxManager:
             "--workdir", workdir,
             "--env", "HOME=/tmp",
             "--env", "TMPDIR=/tmp",
-            "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "--env", "CARGO_HOME=/tmp/cargo",
+            "--env", "RUSTUP_HOME=/opt/rustup",
+            "--env", "PYTHONUSERBASE=/tmp/pyuser",
+            "--env", "PIP_CACHE_DIR=/tmp/pip-cache",
+            "--env", "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             record.container_id, "/bin/sh",
         ]
         try:

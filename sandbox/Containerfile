@@ -7,7 +7,7 @@ ENV CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake pkg-config git jq ripgrep shellcheck curl ca-certificates \
+    build-essential cmake pkg-config git jq ripgrep shellcheck curl ca-certificates bash \
     nodejs npm sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
