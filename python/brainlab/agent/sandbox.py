@@ -8,6 +8,7 @@ import pty
 import re
 import selectors
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -57,7 +58,6 @@ class _Sandbox:
     container_id: str
     root: Path
     baseline: Path
-    workspace: Path
     created_at: float
 
 
@@ -106,13 +106,31 @@ class SandboxManager:
             raise ToolError("Podman executable was not found")
         self.limits = limits or SandboxLimits()
         self._validate_limits(self.limits)
-        requested_state = Path(state_dir).expanduser() if state_dir else Path(tempfile.gettempdir()) / "brain2-sandboxes"
-        requested_state.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.state_dir = requested_state.resolve(strict=True)
+        requested_state = (
+            Path(state_dir).expanduser()
+            if state_dir else Path(tempfile.gettempdir()) / "brain2-sandboxes"
+        )
+        # Resolve and reject unsafe locations before mkdir: an invalid path must
+        # never create a directory inside the caller's source workspace.
+        if requested_state.is_symlink():
+            raise ToolError("sandbox state directory cannot be a symlink")
+        candidate_state = requested_state.resolve(strict=False)
+        if candidate_state == self.workspace_root or self.workspace_root in candidate_state.parents:
+            raise ToolError("sandbox state directory must be outside the source workspace")
+        if "," in str(candidate_state) or ":" in str(candidate_state):
+            raise ToolError("sandbox state path cannot contain comma or colon characters")
+        try:
+            candidate_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.state_dir = candidate_state.resolve(strict=True)
+            state_stat = self.state_dir.stat()
+        except OSError as exc:
+            raise ToolError(f"could not prepare private sandbox state directory: {type(exc).__name__}") from None
+        if self.state_dir != candidate_state or not self.state_dir.is_dir():
+            raise ToolError("sandbox state directory changed during setup")
+        if state_stat.st_uid != os.getuid():
+            raise ToolError("sandbox state directory must be owned by the current user")
         if self.state_dir == self.workspace_root or self.workspace_root in self.state_dir.parents:
             raise ToolError("sandbox state directory must be outside the source workspace")
-        if "," in str(self.state_dir) or ":" in str(self.state_dir):
-            raise ToolError("sandbox state path cannot contain comma or colon characters")
         self.state_dir.chmod(0o700)
         self._sandboxes: dict[str, _Sandbox] = {}
         self._sessions: dict[str, _TerminalSession] = {}
@@ -194,48 +212,82 @@ class SandboxManager:
 
     def _copy_workspace(self, source: Path, destination: Path) -> None:
         files = 0
+        entries = 0
         total = 0
         destination.mkdir(parents=True, mode=0o700)
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 
-        def visit(src: Path, dst: Path, relative: PurePosixPath) -> None:
-            nonlocal files, total
-            for entry in os.scandir(src):
-                rel = relative / entry.name
+        def visit(source_fd: int, dst: Path, relative: PurePosixPath) -> None:
+            nonlocal files, entries, total
+            for name in os.listdir(source_fd):
+                rel = relative / name
                 rel_text = rel.as_posix()
-                if entry.is_symlink():
+                info = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
                     raise ToolError(f"workspace snapshot rejected symlink: {rel_text}")
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name in _EXCLUDED_DIRS:
+                if stat.S_ISDIR(info.st_mode):
+                    if name in _EXCLUDED_DIRS:
                         continue
-                    child = dst / entry.name
+                    entries += 1
+                    if entries > self.limits.max_workspace_files * 2 + 128:
+                        raise ToolError("workspace snapshot exceeded the configured entry-count limit")
+                    child = dst / name
                     child.mkdir(mode=0o700)
-                    visit(Path(entry.path), child, rel)
-                elif entry.is_file(follow_symlinks=False):
+                    try:
+                        child_fd = os.open(name, directory_flags, dir_fd=source_fd)
+                    except OSError:
+                        raise ToolError(f"workspace directory changed during snapshot: {rel_text}") from None
+                    try:
+                        visit(child_fd, child, rel)
+                    finally:
+                        os.close(child_fd)
+                elif stat.S_ISREG(info.st_mode):
                     if self._sensitive(rel_text):
                         continue
-                    size = entry.stat(follow_symlinks=False).st_size
-                    if size > self.limits.max_file_bytes:
-                        continue
-                    files += 1
-                    total += size
-                    if files > self.limits.max_workspace_files:
-                        raise ToolError("workspace snapshot exceeded the configured file-count limit")
-                    if total > self.limits.max_workspace_bytes:
-                        raise ToolError("workspace snapshot exceeded the configured byte limit")
-                    target = dst / entry.name
-                    raw = Path(entry.path).read_bytes()
                     try:
-                        decoded = raw.decode("utf-8")
-                    except UnicodeDecodeError:
-                        decoded = None
-                    if decoded is not None and contains_probable_secret(decoded):
-                        raise ToolError(f"workspace snapshot rejected a probable secret in: {rel_text}")
-                    with open(target, "xb") as writer:
-                        writer.write(raw)
-                    mode = entry.stat(follow_symlinks=False).st_mode & 0o777
-                    target.chmod((mode & 0o755) | 0o600)
+                        file_fd = os.open(name, file_flags, dir_fd=source_fd)
+                    except OSError:
+                        raise ToolError(f"workspace file changed during snapshot: {rel_text}") from None
+                    try:
+                        opened = os.fstat(file_fd)
+                        if not stat.S_ISREG(opened.st_mode):
+                            raise ToolError(f"workspace snapshot rejected non-regular file: {rel_text}")
+                        if opened.st_size > self.limits.max_file_bytes:
+                            continue
+                        with os.fdopen(file_fd, "rb", closefd=False) as reader:
+                            raw = reader.read(self.limits.max_file_bytes + 1)
+                        if len(raw) > self.limits.max_file_bytes:
+                            continue
+                        files += 1
+                        entries += 1
+                        total += len(raw)
+                        if files > self.limits.max_workspace_files:
+                            raise ToolError("workspace snapshot exceeded the configured file-count limit")
+                        if entries > self.limits.max_workspace_files * 2 + 128:
+                            raise ToolError("workspace snapshot exceeded the configured entry-count limit")
+                        if total > self.limits.max_workspace_bytes:
+                            raise ToolError("workspace snapshot exceeded the configured byte limit")
+                        try:
+                            decoded = raw.decode("utf-8")
+                        except UnicodeDecodeError:
+                            decoded = None
+                        if decoded is not None and contains_probable_secret(decoded):
+                            raise ToolError(f"workspace snapshot rejected a probable secret in: {rel_text}")
+                        target = dst / name
+                        with target.open("xb") as writer:
+                            writer.write(raw)
+                        mode = opened.st_mode & 0o777
+                        target.chmod((mode & 0o755) | 0o600)
+                    finally:
+                        os.close(file_fd)
+
         try:
-            visit(source, destination, PurePosixPath())
+            source_fd = os.open(source, directory_flags)
+            try:
+                visit(source_fd, destination, PurePosixPath())
+            finally:
+                os.close(source_fd)
         except Exception:
             shutil.rmtree(destination, ignore_errors=True)
             raise
@@ -266,7 +318,8 @@ class SandboxManager:
                 "--ulimit", "core=0",
                 "--tmpfs", f"/tmp:rw,nosuid,nodev,size={self.limits.tmpfs_mb}m",
                 "--userns=keep-id", "--user", uid_gid,
-                "--mount", f"type=bind,src={workspace},dst=/workspace,rw",
+                "--tmpfs",
+                f"/workspace:rw,nosuid,nodev,size={self.limits.max_workspace_bytes},nr_inodes={self.limits.max_workspace_files * 2 + 128},mode=0700,uid={os.getuid()},gid={os.getgid()}",
                 "--workdir=/workspace",
                 "--env", "HOME=/tmp",
                 "--env", "TMPDIR=/tmp",
@@ -282,7 +335,11 @@ class SandboxManager:
             container_id = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
             if not _CONTAINER_ID.fullmatch(container_id):
                 raise ToolError("Podman returned an invalid container identifier")
-            record = _Sandbox(sandbox_id, container_id, root, baseline, workspace, time.monotonic())
+            # /workspace is a size- and inode-bounded tmpfs inside the container,
+            # never a writable host bind mount. Only this bounded seed is copied in.
+            self._host(["cp", str(workspace) + "/.", f"{container_id}:/workspace/"], timeout=300)
+            shutil.rmtree(workspace, ignore_errors=True)
+            record = _Sandbox(sandbox_id, container_id, root, baseline, time.monotonic())
             self._sandboxes[sandbox_id] = record
         except Exception:
             # If a container was created but its ID could not be parsed, remove it by
@@ -312,18 +369,13 @@ class SandboxManager:
 
     @staticmethod
     def _cwd(record: _Sandbox, cwd: str) -> str:
-        if not isinstance(cwd, str) or not cwd or "\x00" in cwd or "\\" in cwd:
+        if not isinstance(cwd, str) or not cwd or len(cwd) > 512 or "\x00" in cwd or "\\" in cwd:
             raise ToolError("cwd must be a non-empty workspace-relative POSIX path")
         relative = PurePosixPath(cwd)
-        if relative.is_absolute() or any(part in {"..", ""} for part in relative.parts):
+        if relative.is_absolute() or any(part == ".." for part in relative.parts):
             raise ToolError("cwd must be a relative path that remains inside the sandbox workspace")
-        target = record.workspace.joinpath(*relative.parts).resolve(strict=True)
-        try:
-            target.relative_to(record.workspace)
-        except ValueError:
-            raise ToolError("cwd resolves outside the sandbox workspace") from None
-        if not target.is_dir():
-            raise ToolError("cwd must be an existing directory")
+        # The live workspace is a container tmpfs, not a host path. Validate
+        # lexically here; Podman checks directory existence when the command starts.
         return "/workspace" if cwd == "." else "/workspace/" + relative.as_posix()
 
     @staticmethod
@@ -521,12 +573,29 @@ class SandboxManager:
         session = self._session(session_id)
         if not isinstance(text, str) or not text or len(text.encode("utf-8")) > 4096:
             raise ToolError("terminal input must contain 1..4096 UTF-8 bytes")
+        payload = text.encode("utf-8")
+        sent = 0
+        deadline = time.monotonic() + 2.0
+        import select
+
         try:
-            os.write(session.master_fd, text.encode("utf-8"))
+            while sent < len(payload):
+                try:
+                    count = os.write(session.master_fd, payload[sent:])
+                    if count <= 0:
+                        raise ToolError("terminal input made no forward progress")
+                    sent += count
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ToolError(f"terminal input timed out after sending {sent} of {len(payload)} bytes")
+                    _, writable, _ = select.select([], [session.master_fd], [], remaining)
+                    if not writable:
+                        raise ToolError(f"terminal input timed out after sending {sent} of {len(payload)} bytes")
         except OSError as exc:
-            raise ToolError(f"terminal input failed: {type(exc).__name__}") from None
+            raise ToolError(f"terminal input failed after sending {sent} bytes: {type(exc).__name__}") from None
         session.last_activity = time.monotonic()
-        return {"session_id": session_id, "status": "input_sent", "bytes": len(text.encode("utf-8"))}
+        return {"session_id": session_id, "status": "input_sent", "bytes": sent}
 
     def read_session(self, session_id: str, *, wait_ms: int = 250) -> dict[str, Any]:
         session = self._session(session_id)
@@ -585,8 +654,13 @@ class SandboxManager:
 
         def file_map(root: Path) -> dict[str, Path]:
             result: dict[str, Path] = {}
+            total = 0
+            visited_dirs = 0
             for current, dirs, files in os.walk(root, followlinks=False):
                 base = Path(current)
+                visited_dirs += 1
+                if visited_dirs > self.limits.max_workspace_files + 128:
+                    raise ToolError("sandbox artifact snapshot exceeded the configured directory-count limit")
                 dirs[:] = [
                     name for name in dirs
                     if name not in _EXCLUDED_DIRS and not (base / name).is_symlink()
@@ -596,45 +670,67 @@ class SandboxManager:
                     if path.is_symlink() or not path.is_file():
                         continue
                     relative = path.relative_to(root).as_posix()
-                    if not self._sensitive(relative):
-                        result[relative] = path
+                    if self._sensitive(relative):
+                        continue
+                    info = path.stat(follow_symlinks=False)
+                    result[relative] = path
+                    total += info.st_size
+                    if len(result) > self.limits.max_workspace_files:
+                        raise ToolError("sandbox artifact snapshot exceeded the configured file-count limit")
+                    if total > self.limits.max_workspace_bytes:
+                        raise ToolError("sandbox artifact snapshot exceeded the configured byte limit")
             return result
 
-        before, after = file_map(record.baseline), file_map(record.workspace)
-        rows = []
-        remaining = self.limits.artifact_bytes
-        for relative in sorted(set(before) | set(after)):
-            old_path, new_path = before.get(relative), after.get(relative)
-            if old_path is not None and new_path is not None and filecmp.cmp(old_path, new_path, shallow=False):
-                continue
-            old = old_path.read_bytes() if old_path and old_path.stat().st_size <= self.limits.max_file_bytes else None
-            new = new_path.read_bytes() if new_path and new_path.stat().st_size <= self.limits.max_file_bytes else None
-            if old == new and old is not None:
-                continue
-            status = "added" if old_path is None else "deleted" if new_path is None else "modified"
-            if old is None or new is None:
-                rows.append({"path": relative, "status": status, "diff": None, "note": "binary or oversized file; contents omitted"})
-                continue
-            try:
-                old_text = old.decode("utf-8").splitlines()
-                new_text = new.decode("utf-8").splitlines()
-            except UnicodeDecodeError:
-                rows.append({"path": relative, "status": status, "diff": None, "note": "binary file; contents omitted"})
-                continue
-            diff = "\n".join(difflib.unified_diff(
-                old_text, new_text, fromfile="a/" + relative, tofile="b/" + relative, lineterm=""
-            ))
-            encoded = redact_probable_secrets(diff).encode("utf-8")
-            if len(encoded) > remaining:
-                rows.append({"path": relative, "status": status, "diff": None, "note": "artifact output budget reached"})
-                continue
-            rows.append({"path": relative, "status": status, "diff": encoded.decode("utf-8")})
-            remaining -= len(encoded)
+        # Export the bounded container tmpfs to private staging. The source checkout
+        # is never mounted writable, and the exported copy is discarded after diffing.
+        with tempfile.TemporaryDirectory(prefix="brain2-artifacts-", dir=self.state_dir) as temporary:
+            exported = Path(temporary) / "workspace"
+            exported.mkdir(mode=0o700)
+            self._host(["cp", f"{record.container_id}:/workspace/.", str(exported)], timeout=300)
+            before, after = file_map(record.baseline), file_map(exported)
+            rows = []
+            remaining = self.limits.artifact_bytes
+            changed_files = 0
+            for relative in sorted(set(before) | set(after)):
+                old_path, new_path = before.get(relative), after.get(relative)
+                if old_path is not None and new_path is not None and filecmp.cmp(old_path, new_path, shallow=False):
+                    continue
+                old = old_path.read_bytes() if old_path and old_path.stat().st_size <= self.limits.max_file_bytes else None
+                new = new_path.read_bytes() if new_path and new_path.stat().st_size <= self.limits.max_file_bytes else None
+                if old == new and old is not None:
+                    continue
+                changed_files += 1
+                if len(rows) >= 100:
+                    continue
+                status = "added" if old_path is None else "deleted" if new_path is None else "modified"
+                if old is None or new is None:
+                    rows.append({"path": relative, "status": status, "diff": None, "note": "binary or oversized file; contents omitted"})
+                    continue
+                try:
+                    old_text = old.decode("utf-8").splitlines()
+                    new_text = new.decode("utf-8").splitlines()
+                except UnicodeDecodeError:
+                    rows.append({"path": relative, "status": status, "diff": None, "note": "binary file; contents omitted"})
+                    continue
+                if len(old) + len(new) > max(1_000_000, self.limits.artifact_bytes * 8):
+                    rows.append({"path": relative, "status": status, "diff": None, "note": "file exceeds bounded diff-input budget"})
+                    continue
+                diff = "\n".join(difflib.unified_diff(
+                    old_text, new_text, fromfile="a/" + relative, tofile="b/" + relative, lineterm=""
+                ))
+                encoded = redact_probable_secrets(diff).encode("utf-8")
+                if len(encoded) > remaining:
+                    rows.append({"path": relative, "status": status, "diff": None, "note": "artifact output budget reached"})
+                    continue
+                rows.append({"path": relative, "status": status, "diff": encoded.decode("utf-8")})
+                remaining -= len(encoded)
         return {
             "sandbox_id": sandbox_id,
-            "changed_files": len(rows),
+            "changed_files": changed_files,
+            "returned_files": len(rows),
+            "truncated_files": max(0, changed_files - len(rows)),
             "remaining_diff_bytes": remaining,
-            "artifacts": rows[:100],
+            "artifacts": rows,
         }
 
     def close_all(self) -> None:
