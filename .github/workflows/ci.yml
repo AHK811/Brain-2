@@ -65,6 +65,17 @@ jobs:
           rustup toolchain uninstall "$toolchain" || true
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
           rustup show active-toolchain
+ 
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-rust-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-
 
       - name: Generate the golden tensors the parity suites read
         run: python -m brainlab.export.make_golden --model --raw
@@ -84,9 +95,9 @@ jobs:
         working-directory: rust
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo test
+      - name: Compile Rust tests (release)
         working-directory: rust
-        run: cargo test --workspace --release
+        run: cargo test --workspace --release --no-run
 
       - name: Train a Rust tokenizer for cross-format parity
         run: |
@@ -99,3 +110,7 @@ jobs:
         env:
           BRAINLAB_TOKENIZER_DIR: ${{ runner.temp }}/brainlab-rust-tokenizer
         run: pytest -q
+
+      - name: Run Rust unit and fast parity tests
+        working-directory: rust
+        run: cargo test --workspace --release
