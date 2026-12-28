@@ -95,10 +95,6 @@ jobs:
         working-directory: rust
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Compile Rust tests (release)
-        working-directory: rust
-        run: cargo test --workspace --release --no-run
-
       - name: Train a Rust tokenizer for cross-format parity
         run: |
           cargo run --manifest-path rust/Cargo.toml --release -p brainlab-tokenizer --bin train-bpe -- \
@@ -114,3 +110,4 @@ jobs:
       - name: Run Rust unit and fast parity tests
         working-directory: rust
         run: cargo test --workspace --release
+
