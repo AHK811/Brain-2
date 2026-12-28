@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from brainlab.agent.sandbox import SandboxLimits, SandboxManager
+from brainlab.agent.repository import RepositoryWorkspace, create_repository_tool_runner
 from brainlab.eval.tools import ToolError
 
 
@@ -168,3 +169,13 @@ def test_accepts_local_image_id(tmp_path: Path) -> None:
         verify_rootless=False,
     )
     assert manager.image_ref == "sha256:" + "b" * 64
+
+
+def test_agent_can_omit_unisolated_host_test_tool(tmp_path: Path) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    runner = create_repository_tool_runner(
+        RepositoryWorkspace(workspace), include_test_execution=False
+    )
+    assert "repo_run_tests" not in runner.registry
+    assert "repo_read_file" in runner.registry
