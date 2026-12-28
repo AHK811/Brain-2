@@ -15,13 +15,13 @@ The runtime refuses non-rootless Podman, cgroups v1, mutable image tags, symlink
 
 ## Build and pin a runner image
 
-Create a runner image as part of your trusted environment build. It should contain only the compilers, interpreters, and preinstalled dependencies needed for the tasks you intend to run. Do not bake credentials into the image.
+Create a runner image as part of your trusted environment build. The repository includes sandbox/Containerfile and scripts/build_sandbox_image.sh, which builds a basic Python, C/C++, Rust, JavaScript and static-analysis image. Supply a trusted base image pinned by digest. The build script pulls that exact base digest and prints the resulting local immutable image ID. It requires rootless Podman and cgroups v2. Extend the Containerfile only with reviewed tools and dependencies; never bake credentials into the image.
 
 Tag and push the image through your normal trusted image pipeline, then resolve and record its immutable sha256 digest. The agent accepts an image reference such as:
 
 registry.example/brain2-runner:2026-12@sha256:<64-hex-digest>
 
-The runtime uses --pull=never; it does not pull images automatically. This keeps image provenance and network access outside model control.
+The runtime accepts either a registry reference ending in @sha256:<64-hex-digest> or a local immutable image ID in the form sha256:<64-hex-digest>. The build script prints the local image ID for --sandbox-image. Runtime uses --pull=never; it does not pull images automatically. This keeps image provenance and network access outside model control.
 
 Because the sandbox network is disabled, runtime package installation from public registries will not work. Preinstall needed dependencies into the trusted image or prepare them in the copied workspace using a separate, explicitly authorized workflow.
 
@@ -80,5 +80,6 @@ Review the diffs. Apply approved changes through the repository editing tools, w
 - Linux kernel vulnerabilities and runtime misconfiguration remain part of the threat model.
 - Network access is disabled; no internet-based scanning or package downloads are supported.
 - The runtime requires an image with /bin/sh and /bin/sleep.
+- If the CLI is killed abruptly (for example SIGKILL), inspect containers labelled io.brain2.managed=true and remove orphaned containers after confirming their ownership.
 - A full rootless Podman integration test on the target host is required before production use.
 - Workspace secret detection is heuristic, not a substitute for a dedicated secret scanner.

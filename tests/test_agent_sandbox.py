@@ -155,3 +155,16 @@ def test_workspace_snapshot_rejects_probable_secrets(tmp_path: Path) -> None:
     manager = manager_for(tmp_path)
     with pytest.raises(ToolError, match="probable secret"):
         manager._copy_workspace(workspace, tmp_path / "snapshot")
+
+
+def test_accepts_local_image_id(tmp_path: Path) -> None:
+    workspace = tmp_path / "source"
+    workspace.mkdir()
+    manager = SandboxManager(
+        workspace,
+        image_ref="sha256:" + "b" * 64,
+        state_dir=tmp_path / "runtime",
+        podman_binary="/bin/true",
+        verify_rootless=False,
+    )
+    assert manager.image_ref == "sha256:" + "b" * 64
