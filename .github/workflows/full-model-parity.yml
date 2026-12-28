@@ -35,9 +35,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: \${{ runner.os }}-rust-full-\${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml') }}
+          key: ${{ runner.os }}-rust-full-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml') }}
           restore-keys: |
-            \${{ runner.os }}-rust-
+            ${{ runner.os }}-rust-
 
       - name: Generate the model and raw golden tensors
         run: python -m brainlab.export.make_golden --model --raw
