@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -101,14 +104,20 @@ def test_rootless_podman_is_mandatory(tmp_path: Path, monkeypatch) -> None:
         )
 
 
-def test_create_uses_locked_down_podman_flags_and_collects_diff(tmp_path: Path, monkeypatch) -> None:
+def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch) -> None:
     manager = manager_for(tmp_path)
     commands = []
+    container_id = "b" * 64
 
     def fake_run(command, **kwargs):
         commands.append(command)
         if command[1] == "run":
-            return subprocess.CompletedProcess(command, 0, "b" * 64 + "\n", "")
+            return subprocess.CompletedProcess(command, 0, container_id + "\\n", "")
+        if command[1] == "cp" and str(command[2]).startswith(container_id + ":"):
+            export_dir = Path(command[3])
+            record = next(iter(manager._sandboxes.values()))
+            shutil.copytree(record.baseline, export_dir, dirs_exist_ok=True)
+            (export_dir / "new.py").write_text("print('new')\\n", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -121,10 +130,21 @@ def test_create_uses_locked_down_podman_flags_and_collects_diff(tmp_path: Path, 
         "--security-opt=no-new-privileges", "--userns=keep-id",
     ):
         assert flag in command
+    tmpfs_indexes = [index for index, value in enumerate(command) if value == "--tmpfs"]
+    assert len(tmpfs_indexes) == 2
+    workspace_mount = command[tmpfs_indexes[1] + 1]
+    assert workspace_mount.startswith("/workspace:rw,")
+    assert "size=256000000" in workspace_mount
+    assert "nr_inodes=20128" in workspace_mount
+    assert not any(str(arg).startswith("type=bind,src=") for arg in command)
     assert "registry.example/brain2-runner:stable@sha256:" + "a" * 64 in command
+    assert any(
+        item[1] == "cp" and item[2].endswith("/.") and item[3] == container_id + ":/workspace/"
+        for item in commands
+    )
 
     record = manager._sandbox(created["sandbox_id"])
-    (record.workspace / "new.py").write_text("print('new')\n", encoding="utf-8")
+    assert not (record.root / "workspace").exists(), "the host seed copy should be removed after copy-in"
     artifacts = manager.collect_artifacts(created["sandbox_id"])
     assert artifacts["changed_files"] == 1
     assert artifacts["artifacts"][0]["path"] == "new.py"
@@ -179,3 +199,64 @@ def test_agent_can_omit_unisolated_host_test_tool(tmp_path: Path) -> None:
     )
     assert "repo_run_tests" not in runner.registry
     assert "repo_read_file" in runner.registry
+
+
+
+def test_rejected_state_directory_inside_workspace_is_not_created(tmp_path: Path) -> None:
+    workspace = tmp_path / "source"
+    workspace.mkdir()
+    nested = workspace / "sandbox-state"
+    with pytest.raises(ToolError, match="outside the source workspace"):
+        SandboxManager(
+            workspace,
+            image_ref=IMAGE,
+            state_dir=nested,
+            podman_binary="/bin/true",
+            verify_rootless=False,
+        )
+    assert not nested.exists()
+
+
+def test_write_session_retries_partial_pty_writes(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    manager = manager_for(tmp_path)
+    session_id = "a" * 32
+    read_fd, write_fd = os.pipe()
+    process = subprocess.Popen(["/bin/sleep", "30"])
+    session = SimpleNamespace(
+        session_id=session_id,
+        sandbox_id="b" * 32,
+        process=process,
+        master_fd=write_fd,
+        opened_at=time.monotonic(),
+        last_activity=time.monotonic(),
+    )
+    manager._sessions[session_id] = session
+    captured = bytearray()
+
+    def partial_write(fd: int, data: bytes) -> int:
+        amount = min(3, len(data))
+        captured.extend(data[:amount])
+        return amount
+
+    monkeypatch.setattr(os, "write", partial_write)
+    result = manager.write_session(session_id, "x" * 32)
+    assert result["bytes"] == 32
+    assert bytes(captured) == b"x" * 32
+
+    manager._sessions.pop(session_id, None)
+    os.close(read_fd)
+    os.close(write_fd)
+    process.terminate()
+    process.wait(timeout=3)
+
+
+def test_sandbox_cwd_allows_directories_created_inside_container(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    manager = manager_for(tmp_path)
+    record = SimpleNamespace(workspace=tmp_path / "snapshot")
+    assert manager._cwd(record, "build/generated") == "/workspace/build/generated"
+    with pytest.raises(ToolError, match="relative path"):
+        manager._cwd(record, "../outside")
