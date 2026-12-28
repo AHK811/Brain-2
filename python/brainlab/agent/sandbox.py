@@ -433,6 +433,8 @@ class SandboxManager:
             except subprocess.TimeoutExpired:
                 pass
             shutil.rmtree(destination, ignore_errors=True)
+            if isinstance(exc, TimeoutError):
+                raise ToolError("Podman artifact export exceeded its 300-second deadline") from None
             raise
         finally:
             process.stdout.close()

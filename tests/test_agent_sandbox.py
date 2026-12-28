@@ -335,16 +335,36 @@ def test_artifact_archive_rejects_symlinks_and_path_traversal(tmp_path: Path) ->
 
 
 
-def test_artifact_archive_rejects_nul_in_member_name(tmp_path: Path) -> None:
+def test_artifact_archive_rejects_nul_in_member_name(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
     manager = manager_for(tmp_path)
-    output = io.BytesIO()
-    with tarfile.open(fileobj=output, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        info = tarfile.TarInfo("bad")
-        info.pax_headers = {"path": "bad\\x00name"}
-        info.size = 1
-        archive.addfile(info, io.BytesIO(b"x"))
     stage = tmp_path / "nul-stage"
     stage.mkdir()
-    with pytest.raises(ToolError, match="invalid path|invalid tar"):
-        manager._extract_workspace_archive(io.BytesIO(output.getvalue()), stage)
+
+    class FakeArchive:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            yield SimpleNamespace(name="bad\\x00name")
+
+    monkeypatch.setattr(tarfile, "open", lambda **kwargs: FakeArchive())
+    with pytest.raises(ToolError, match="invalid path"):
+        manager._extract_workspace_archive(io.BytesIO(), stage)
+    assert not stage.exists()
+
+
+def test_sandbox_export_file_count_and_byte_limits_are_enforced_before_staging(tmp_path: Path) -> None:
+    limits = SandboxLimits(max_workspace_bytes=1_000_000, max_workspace_files=10)
+    manager = manager_for(tmp_path, limits=limits)
+    stage = tmp_path / "quota-stage"
+    stage.mkdir()
+    archive = io.BytesIO(_tar_archive([("too-big.bin", b"x" * 1_000_001)]))
+
+    with pytest.raises(ToolError, match="byte limit"):
+        manager._extract_workspace_archive(archive, stage)
     assert not stage.exists()
