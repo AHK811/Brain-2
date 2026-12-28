@@ -10,6 +10,7 @@ import selectors
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -217,70 +218,76 @@ class SandboxManager:
         destination.mkdir(parents=True, mode=0o700)
         directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
         file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        entry_limit = self.limits.max_workspace_files * 2 + 128
 
         def visit(source_fd: int, dst: Path, relative: PurePosixPath) -> None:
             nonlocal files, entries, total
-            for name in os.listdir(source_fd):
-                rel = relative / name
-                rel_text = rel.as_posix()
-                info = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
-                    raise ToolError(f"workspace snapshot rejected symlink: {rel_text}")
-                if stat.S_ISDIR(info.st_mode):
-                    if name in _EXCLUDED_DIRS:
-                        continue
+            # scandir streams entries; listdir would allocate all names before
+            # the entry-count quota had a chance to run.
+            with os.scandir(source_fd) as iterator:
+                for entry in iterator:
                     entries += 1
-                    if entries > self.limits.max_workspace_files * 2 + 128:
+                    if entries > entry_limit:
                         raise ToolError("workspace snapshot exceeded the configured entry-count limit")
-                    child = dst / name
-                    child.mkdir(mode=0o700)
-                    try:
-                        child_fd = os.open(name, directory_flags, dir_fd=source_fd)
-                    except OSError:
-                        raise ToolError(f"workspace directory changed during snapshot: {rel_text}") from None
-                    try:
-                        visit(child_fd, child, rel)
-                    finally:
-                        os.close(child_fd)
-                elif stat.S_ISREG(info.st_mode):
-                    if self._sensitive(rel_text):
-                        continue
-                    try:
-                        file_fd = os.open(name, file_flags, dir_fd=source_fd)
-                    except OSError:
-                        raise ToolError(f"workspace file changed during snapshot: {rel_text}") from None
-                    try:
-                        opened = os.fstat(file_fd)
-                        if not stat.S_ISREG(opened.st_mode):
-                            raise ToolError(f"workspace snapshot rejected non-regular file: {rel_text}")
-                        if opened.st_size > self.limits.max_file_bytes:
+                    name = entry.name
+                    rel = relative / name
+                    rel_text = rel.as_posix()
+                    info = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode):
+                        raise ToolError(f"workspace snapshot rejected symlink: {rel_text}")
+                    if stat.S_ISDIR(info.st_mode):
+                        if name in _EXCLUDED_DIRS:
                             continue
-                        with os.fdopen(file_fd, "rb", closefd=False) as reader:
-                            raw = reader.read(self.limits.max_file_bytes + 1)
-                        if len(raw) > self.limits.max_file_bytes:
-                            continue
+                        child = dst / name
+                        child.mkdir(mode=0o700)
+                        try:
+                            child_fd = os.open(name, directory_flags, dir_fd=source_fd)
+                        except OSError:
+                            raise ToolError(f"workspace directory changed during snapshot: {rel_text}") from None
+                        try:
+                            visit(child_fd, child, rel)
+                        finally:
+                            os.close(child_fd)
+                    elif stat.S_ISREG(info.st_mode):
                         files += 1
-                        entries += 1
-                        total += len(raw)
                         if files > self.limits.max_workspace_files:
                             raise ToolError("workspace snapshot exceeded the configured file-count limit")
-                        if entries > self.limits.max_workspace_files * 2 + 128:
-                            raise ToolError("workspace snapshot exceeded the configured entry-count limit")
-                        if total > self.limits.max_workspace_bytes:
-                            raise ToolError("workspace snapshot exceeded the configured byte limit")
+                        if self._sensitive(rel_text):
+                            continue
                         try:
-                            decoded = raw.decode("utf-8")
-                        except UnicodeDecodeError:
-                            decoded = None
-                        if decoded is not None and contains_probable_secret(decoded):
-                            raise ToolError(f"workspace snapshot rejected a probable secret in: {rel_text}")
-                        target = dst / name
-                        with target.open("xb") as writer:
-                            writer.write(raw)
-                        mode = opened.st_mode & 0o777
-                        target.chmod((mode & 0o755) | 0o600)
-                    finally:
-                        os.close(file_fd)
+                            file_fd = os.open(name, file_flags, dir_fd=source_fd)
+                        except OSError:
+                            raise ToolError(f"workspace file changed during snapshot: {rel_text}") from None
+                        try:
+                            opened = os.fstat(file_fd)
+                            if not stat.S_ISREG(opened.st_mode):
+                                raise ToolError(f"workspace snapshot rejected non-regular file: {rel_text}")
+                            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                                raise ToolError(f"workspace file changed during snapshot: {rel_text}")
+                            if opened.st_size > self.limits.max_file_bytes:
+                                continue
+                            with os.fdopen(file_fd, "rb", closefd=False) as reader:
+                                raw = reader.read(self.limits.max_file_bytes + 1)
+                            if len(raw) > self.limits.max_file_bytes:
+                                continue
+                            total += len(raw)
+                            if total > self.limits.max_workspace_bytes:
+                                raise ToolError("workspace snapshot exceeded the configured byte limit")
+                            try:
+                                decoded = raw.decode("utf-8")
+                            except UnicodeDecodeError:
+                                decoded = None
+                            if decoded is not None and contains_probable_secret(decoded):
+                                raise ToolError(f"workspace snapshot rejected a probable secret in: {rel_text}")
+                            target = dst / name
+                            with target.open("xb") as writer:
+                                writer.write(raw)
+                            mode = opened.st_mode & 0o777
+                            target.chmod((mode & 0o755) | 0o600)
+                        finally:
+                            os.close(file_fd)
+                    else:
+                        raise ToolError(f"workspace snapshot rejected special file: {rel_text}")
 
         try:
             source_fd = os.open(source, directory_flags)
@@ -291,6 +298,142 @@ class SandboxManager:
         except Exception:
             shutil.rmtree(destination, ignore_errors=True)
             raise
+
+    def _extract_workspace_archive(self, source: Any, destination: Path) -> list[str]:
+        """Stream a Podman tar archive into private staging under strict quotas."""
+        files = 0
+        entries = 0
+        total = 0
+        omitted: list[str] = []
+        entry_limit = self.limits.max_workspace_files * 2 + 128
+
+        try:
+            archive = tarfile.open(fileobj=source, mode="r|*")
+            with archive:
+                for member in archive:
+                    entries += 1
+                    if entries > entry_limit:
+                        raise ToolError("sandbox artifact archive exceeded the configured entry-count limit")
+                    if not isinstance(member.name, str) or len(member.name) > 4096 or "\\x00" in member.name:
+                        raise ToolError("sandbox artifact archive contains an invalid path")
+                    relative = PurePosixPath(member.name)
+                    if relative.is_absolute() or any(part == ".." for part in relative.parts):
+                        raise ToolError("sandbox artifact archive contains a path outside /workspace")
+                    parts = tuple(part for part in relative.parts if part not in {"", "."})
+                    if not parts:
+                        continue
+                    relative_text = PurePosixPath(*parts).as_posix()
+                    target = destination.joinpath(*parts)
+
+                    if member.isdir():
+                        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        continue
+                    if not member.isfile():
+                        raise ToolError(f"sandbox artifact archive rejected a non-regular file: {relative_text}")
+                    if member.size < 0:
+                        raise ToolError(f"sandbox artifact archive has an invalid size: {relative_text}")
+
+                    files += 1
+                    if files > self.limits.max_workspace_files:
+                        raise ToolError("sandbox artifact archive exceeded the configured file-count limit")
+                    total += member.size
+                    if total > self.limits.max_workspace_bytes:
+                        # Check apparent size before extraction: sparse files can
+                        # have huge logical sizes while consuming little tmpfs.
+                        raise ToolError("sandbox artifact archive exceeded the configured byte limit")
+
+                    if self._sensitive(relative_text):
+                        continue
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise ToolError(f"sandbox artifact archive could not read: {relative_text}")
+                    if member.size > self.limits.max_file_bytes:
+                        omitted.append(relative_text)
+                        continue
+
+                    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    with target.open("xb") as writer:
+                        remaining = member.size
+                        while remaining:
+                            chunk = stream.read(min(1 << 20, remaining))
+                            if not chunk:
+                                raise ToolError(f"sandbox artifact archive is truncated: {relative_text}")
+                            writer.write(chunk)
+                            remaining -= len(chunk)
+                    target.chmod((member.mode & 0o755) | 0o600)
+        except ToolError:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
+        except (OSError, tarfile.TarError, EOFError) as exc:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise ToolError(f"sandbox artifact archive is invalid: {type(exc).__name__}") from None
+        return omitted
+
+    def _copy_container_workspace(self, record: _Sandbox, destination: Path) -> list[str]:
+        """Stream Podman's tar output; never expand sparse files on host storage."""
+        try:
+            process = subprocess.Popen(
+                [self.podman, "cp", f"{record.container_id}:/workspace/.", "-"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                shell=False,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise ToolError(f"could not start Podman artifact export: {type(exc).__name__}") from None
+        assert process.stdout is not None
+        deadline = time.monotonic() + 300.0
+        descriptor = process.stdout.fileno()
+
+        class TimedPipeReader:
+            def read(self, size: int = -1) -> bytes:
+                if size == 0:
+                    return b""
+                wanted = (1 << 16) if size is None or size < 0 else size
+                result = bytearray()
+                while len(result) < wanted:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("timed out reading sandbox artifact archive")
+                    ready, _, _ = select.select([descriptor], [], [], remaining)
+                    if not ready:
+                        raise TimeoutError("timed out reading sandbox artifact archive")
+                    chunk = os.read(descriptor, min(1 << 16, wanted - len(result)))
+                    if not chunk:
+                        break
+                    result.extend(chunk)
+                return bytes(result)
+
+        try:
+            omitted = self._extract_workspace_archive(TimedPipeReader(), destination)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ToolError("Podman artifact export exceeded its 300-second deadline")
+            try:
+                result = process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                raise ToolError("Podman artifact export exceeded its 300-second deadline") from None
+            if result != 0:
+                raise ToolError(f"Podman artifact export failed with exit code {result}")
+            return omitted
+        except Exception:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
+        finally:
+            process.stdout.close()
 
     def create(self) -> dict[str, Any]:
         if len(self._sandboxes) >= 16:
@@ -319,7 +462,7 @@ class SandboxManager:
                 "--tmpfs", f"/tmp:rw,nosuid,nodev,size={self.limits.tmpfs_mb}m",
                 "--userns=keep-id", "--user", uid_gid,
                 "--tmpfs",
-                f"/workspace:rw,nosuid,nodev,size={self.limits.max_workspace_bytes},nr_inodes={self.limits.max_workspace_files * 2 + 128},mode=0700,uid={os.getuid()},gid={os.getgid()}",
+                f"/workspace:rw,nosuid,nodev,size={self.limits.max_workspace_bytes},nr_inodes={self.limits.max_workspace_files * 2 + 129},mode=0700,uid={os.getuid()},gid={os.getgid()}",
                 "--workdir=/workspace",
                 "--env", "HOME=/tmp",
                 "--env", "TMPDIR=/tmp",
@@ -580,15 +723,15 @@ class SandboxManager:
 
         try:
             while sent < len(payload):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ToolError(f"terminal input timed out after sending {sent} of {len(payload)} bytes")
                 try:
                     count = os.write(session.master_fd, payload[sent:])
                     if count <= 0:
                         raise ToolError("terminal input made no forward progress")
                     sent += count
                 except BlockingIOError:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise ToolError(f"terminal input timed out after sending {sent} of {len(payload)} bytes")
                     _, writable, _ = select.select([], [session.master_fd], [], remaining)
                     if not writable:
                         raise ToolError(f"terminal input timed out after sending {sent} of {len(payload)} bytes")
@@ -681,12 +824,10 @@ class SandboxManager:
                         raise ToolError("sandbox artifact snapshot exceeded the configured byte limit")
             return result
 
-        # Export the bounded container tmpfs to private staging. The source checkout
-        # is never mounted writable, and the exported copy is discarded after diffing.
         with tempfile.TemporaryDirectory(prefix="brain2-artifacts-", dir=self.state_dir) as temporary:
             exported = Path(temporary) / "workspace"
             exported.mkdir(mode=0o700)
-            self._host(["cp", f"{record.container_id}:/workspace/.", str(exported)], timeout=300)
+            omitted_paths = set(self._copy_container_workspace(record, exported))
             before, after = file_map(record.baseline), file_map(exported)
             rows = []
             remaining = self.limits.artifact_bytes
@@ -730,6 +871,20 @@ class SandboxManager:
                     continue
                 rows.append({"path": relative, "status": status, "diff": encoded.decode("utf-8")})
                 remaining -= len(encoded)
+
+            for relative in sorted(omitted_paths):
+                if relative in after:
+                    continue
+                changed_files += 1
+                if len(rows) >= 100:
+                    continue
+                status = "modified" if relative in before else "added"
+                rows.append({
+                    "path": relative,
+                    "status": status,
+                    "diff": None,
+                    "note": "sensitive or oversized file; contents omitted",
+                })
         return {
             "sandbox_id": sandbox_id,
             "changed_files": changed_files,
