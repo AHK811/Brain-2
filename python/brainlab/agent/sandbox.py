@@ -76,7 +76,8 @@ class SandboxManager:
 
     The model can choose argv and a workspace-relative cwd, but cannot choose the
     image, mounts, runtime flags, environment inherited from the host, or network
-    policy. The image must be configured by the trusted host and pinned by digest.
+    policy. The image must be configured by the trusted host and pinned by registry
+    digest or selected by its immutable local image ID.
     """
 
     def __init__(
@@ -187,7 +188,7 @@ class SandboxManager:
             return True
         if path.suffix.lower() in _SENSITIVE_SUFFIXES:
             return True
-        if name.startswith(("id_rsa", "id_ed25519")):
+        if name.startswith(("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_xmss")):
             return True
         return False
 
@@ -347,7 +348,11 @@ class SandboxManager:
             "exec", "--workdir", cwd,
             "--env", "HOME=/tmp",
             "--env", "TMPDIR=/tmp",
-            "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "--env", "CARGO_HOME=/tmp/cargo",
+            "--env", "RUSTUP_HOME=/opt/rustup",
+            "--env", "PYTHONUSERBASE=/tmp/pyuser",
+            "--env", "PIP_CACHE_DIR=/tmp/pip-cache",
+            "--env", "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             record.container_id, *argv,
         ]
 
