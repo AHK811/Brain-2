@@ -8,6 +8,7 @@ import pty
 import re
 import selectors
 import shutil
+import signal
 import stat
 import subprocess
 import tarfile
@@ -314,7 +315,7 @@ class SandboxManager:
                     entries += 1
                     if entries > entry_limit:
                         raise ToolError("sandbox artifact archive exceeded the configured entry-count limit")
-                    if not isinstance(member.name, str) or len(member.name) > 4096 or "\\x00" in member.name:
+                    if not isinstance(member.name, str) or len(member.name) > 4096 or "\x00" in member.name:
                         raise ToolError("sandbox artifact archive contains an invalid path")
                     relative = PurePosixPath(member.name)
                     if relative.is_absolute() or any(part == ".." for part in relative.parts):
@@ -343,6 +344,7 @@ class SandboxManager:
                         raise ToolError("sandbox artifact archive exceeded the configured byte limit")
 
                     if self._sensitive(relative_text):
+                        omitted.append(relative_text)
                         continue
                     stream = archive.extractfile(member)
                     if stream is None:
@@ -418,7 +420,7 @@ class SandboxManager:
             if result != 0:
                 raise ToolError(f"Podman artifact export failed with exit code {result}")
             return omitted
-        except Exception:
+        except Exception as exc:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except OSError:

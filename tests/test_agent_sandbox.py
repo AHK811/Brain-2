@@ -123,14 +123,14 @@ def test_create_uses_bounded_tmpfs_and_collects_diff(tmp_path: Path, monkeypatch
     def fake_run(command, **kwargs):
         commands.append(command)
         if command[1] == "run":
-            return subprocess.CompletedProcess(command, 0, container_id + "\\n", "")
+            return subprocess.CompletedProcess(command, 0, container_id + "\n", "")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     class FakePipeProcess:
         def __init__(self, command, **kwargs):
             commands.append(command)
             read_fd, write_fd = os.pipe()
-            os.write(write_fd, _tar_archive([("new.py", b"print('new')\\n")]))
+            os.write(write_fd, _tar_archive([("new.py", b"print('new')\n")]))
             os.close(write_fd)
             self.stdout = os.fdopen(read_fd, "rb")
             self.pid = 2_000_000_000
@@ -292,11 +292,11 @@ def test_artifact_archive_streams_regular_files_into_private_stage(tmp_path: Pat
     manager = manager_for(tmp_path)
     stage = tmp_path / "stage"
     stage.mkdir()
-    archive = io.BytesIO(_tar_archive([("src/new.py", b"print('ok')\\n")]))
+    archive = io.BytesIO(_tar_archive([("src/new.py", b"print('ok')\n")]))
     omitted = manager._extract_workspace_archive(archive, stage)
 
     assert omitted == []
-    assert (stage / "src" / "new.py").read_bytes() == b"print('ok')\\n"
+    assert (stage / "src" / "new.py").read_bytes() == b"print('ok')\n"
 
 
 def test_artifact_archive_rejects_oversized_sparse_file_before_reading_data(tmp_path: Path) -> None:
@@ -332,3 +332,19 @@ def test_artifact_archive_rejects_symlinks_and_path_traversal(tmp_path: Path) ->
         with pytest.raises(ToolError):
             manager._extract_workspace_archive(io.BytesIO(output.getvalue()), stage)
         assert not stage.exists()
+
+
+
+def test_artifact_archive_rejects_nul_in_member_name(tmp_path: Path) -> None:
+    manager = manager_for(tmp_path)
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        info = tarfile.TarInfo("bad")
+        info.pax_headers = {"path": "bad\\x00name"}
+        info.size = 1
+        archive.addfile(info, io.BytesIO(b"x"))
+    stage = tmp_path / "nul-stage"
+    stage.mkdir()
+    with pytest.raises(ToolError, match="invalid path|invalid tar"):
+        manager._extract_workspace_archive(io.BytesIO(output.getvalue()), stage)
+    assert not stage.exists()
