@@ -38,6 +38,18 @@ The model's maximum context is 8,192. The default starter batch remains at a sho
 
 No single component guarantees reliability. Validate through multi-seed ablations, router telemetry, stable loss/gradient curves, exact tokenizer fingerprints, regression tests, secure coding benchmarks and multi-file repository task completion.
 
+## KV-cache sizing
+
+Each token stores one key and one value per layer, each with width (n_{kv} \times d_{head} = 12 \times 32 = 384). At 16 layers and 8,192 positions, the per-sequence cache contains:
+
+[
+2 \times 16 \times 8192 \times 384 = 100,663,296 \text{ values}
+]
+
+That is approximately **192 MiB in FP16** or **384 MiB in FP32 per cached sequence**, before allocator overhead and runtime scratch buffers. The prior 4-KV-head / 4,096-context generation required approximately 64 MiB in FP16, so the active cache is 3× larger. KV storage scales with KV heads and context length, not with all 48 query heads.
+
+This is a cache-only estimate. It excludes model weights, logits, activations, batching, CUDA workspaces and allocator fragmentation. Measure the actual inference/training peak on the target device; the estimate is not a T4 fit guarantee.
+
 ## Hardware and checkpoint compatibility
 
 FP32 weights are approximately 2.70 GiB; FP16 weights approximately 1.35 GiB, excluding gradients, optimizer state, activations and cache. An 8K sequence is substantially more demanding than a 1K sequence. Run a measured one-step GPU fit probe before selecting microbatch/sequence settings; no T4 8K fit is claimed.

@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="${BRAINLAB_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DEVICE="${BRAINLAB_DEVICE:-auto}"
-TORCH_PIN="${BRAINLAB_TORCH_PIN:-2.4.1}"
+TORCH_PIN="${BRAINLAB_TORCH_PIN:-2.5.1}"
 SAFETENSORS_PIN="${BRAINLAB_SAFETENSORS_PIN:-0.4.4}"
 MOJO_INSTALL="${BRAINLAB_MOJO_INSTALL:-1}"
 FORCE_TORCH="${BRAINLAB_FORCE_TORCH:-0}"
@@ -91,8 +91,24 @@ PY
 )"
 IFS='|' read -r TORCH_NOW INSTALL_DEVICE <<< "$PROBE"
 run_required "upgrading pip" "$PYTHON" -m pip install --quiet --upgrade pip
+if [ "$TORCH_NOW" != "none" ] && [ "$FORCE_TORCH" != "1" ]; then
+  if ! "$PYTHON" - <<'PY'
+import torch
+
+parts = torch.__version__.split("+")[0].split(".")
+try:
+    major_minor = (int(parts[0]), int(parts[1]))
+except (IndexError, ValueError):
+    raise SystemExit(1) from None
+if major_minor < (2, 5):
+    raise SystemExit(1)
+PY
+  then
+    fail "PyTorch >=2.5 is required for grouped-query SDPA (enable_gqa). Current torch=$TORCH_NOW. Upgrade the environment or set BRAINLAB_FORCE_TORCH=1 with a compatible BRAINLAB_TORCH_PIN and wheel index."
+  fi
+fi
 if [ "$TORCH_NOW" = "none" ] || [ "$FORCE_TORCH" = "1" ]; then
-  TORCH_SPEC="torch>=2.4"
+  TORCH_SPEC="torch>=2.5"
   TORCH_FLAGS=()
   if [ "$FORCE_TORCH" = "1" ]; then
     TORCH_SPEC="torch==$TORCH_PIN"
@@ -104,7 +120,7 @@ if [ "$TORCH_NOW" = "none" ] || [ "$FORCE_TORCH" = "1" ]; then
     DEFAULT_INDEX="https://download.pytorch.org/whl/cu128"
     if [ "$FORCE_TORCH" = "1" ]; then
       case "$TORCH_PIN" in
-        2.4.*|2.5.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu124" ;;
+        2.5.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu124" ;;
         2.6.*) DEFAULT_INDEX="https://download.pytorch.org/whl/cu126" ;;
       esac
     fi

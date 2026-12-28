@@ -56,3 +56,17 @@ def test_active_model_uses_48_heads_8k_context_and_uint16_64k_vocab() -> None:
     assert spec.active_param_count == 329_417_728
     assert spec.forward_matmul_param_count == 262_275_072
     assert spec.vocab_size - 1 == 65535
+
+
+
+def test_active_kv_cache_budget_is_threefold_the_archived_generation() -> None:
+    active = load_model_spec()
+    archived = spec_from(repo_root() / "spec" / "generations" / "brain2_moe_640m.toml")
+
+    def cache_values(spec: ModelSpec) -> int:
+        # One key and one value vector per layer and token.
+        return 2 * spec.n_layers * spec.context_len * spec.kv_dim
+
+    assert cache_values(archived) == 33_554_432
+    assert cache_values(active) == 100_663_296
+    assert cache_values(active) == 3 * cache_values(archived)

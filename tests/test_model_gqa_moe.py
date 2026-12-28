@@ -185,4 +185,4 @@ def test_router_z_loss_is_finite_and_used_only_during_training(smoke_spec) -> No
         _, evaluation_loss = model(ids, targets)
     assert torch.isfinite(training_loss)
     assert torch.isfinite(evaluation_loss)
-    assert float(training_loss) >= float(evaluation_loss)
+    assert float(training_loss.detach()) >= float(evaluation_loss.detach())

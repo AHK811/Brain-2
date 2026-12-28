@@ -1,6 +1,6 @@
 <!--
   Brain-2 | Repository README
-  Repository: https://github.com/AHK811/Brain-LAB-
+  Repository: https://github.com/AHK811/Brain-2
   Keep architecture values synchronized with spec/model_config.toml.
 -->
 
@@ -12,13 +12,13 @@
 
 **One model specification. Multiple implementations. Correctness before performance.**
 
-[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--LAB-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-LAB-)
+[![Repository](https://img.shields.io/badge/GitHub-AHK811%2FBrain--2-181717?style=flat-square&logo=github)](https://github.com/AHK811/Brain-2)
 [![Status](https://img.shields.io/badge/status-research%20%2F%20experimental-d97706?style=flat-square)](#project-status)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-reference%20implementation-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Rust](https://img.shields.io/badge/Rust-CPU%20&%20GPU%20inference-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
-[![Visiters](https://hits.sh/github.com/AHK811.svg?label=PROFILE%20VIEWS&style=for-the-badge&color=50C878)](https://github.com/AHK811/Karachi-Street-Stories.git) [![Total Stars](https://img.shields.io/github/stars/AHK811?affiliations=OWNER&style=for-the-badge&color=50C878&label=TOTAL%20STARS)](https://github.com/AHK811/Karachi-Street-Stories.git?tab=repositories)
+[![Repository views](https://hits.sh/github.com/AHK811/Brain-2.svg?label=REPOSITORY%20VIEWS&style=for-the-badge&color=50C878)](https://github.com/AHK811/Brain-2) [![Stars](https://img.shields.io/github/stars/AHK811/Brain-2?style=for-the-badge&color=50C878&label=STARS)](https://github.com/AHK811/Brain-2/stargazers)
 
 </div>
 
@@ -26,7 +26,7 @@
 
 ## Overview
 
-**Brain-2** is an experimental 637,699,072-parameter decoder-only Transformer with grouped-query attention and sparse top-2 mixture-of-experts routing. Its current configuration activates approximately 241.3M parameters per token. The model is a research candidate, not a validated frontier assistant or a completed multimodal release.
+**Brain-2** is an experimental 725,779,456-parameter decoder-only Transformer with 48-query-head grouped-query attention and sparse top-2 mixture-of-experts routing. Its active native generation has 329,417,728 active parameters per token, an 8,192-token context capacity, and a 65,536-entry vocabulary. It is a research candidate, not a validated frontier assistant or a completed multimodal release.
 
 The project has two connected goals:
 
@@ -41,14 +41,14 @@ This is a research codebase, not a hosted AI service or a claim of production-gr
 |---|---|
 | Model | `Brain-2` |
 | Architecture | Decoder-only causal Transformer |
-| Total parameters | **637.7 M** |
-| Active parameters per token | **241.3 M** |
-| Width | 1,024 |
+| Total parameters | **725.8 M** |
+| Active parameters per token | **329.4 M** |
+| Width | 1,024 residual stream |
 | Transformer blocks | 16 |
-| Attention | 16 query / 4 KV heads, head_dim 64 (GQA) |
+| Attention | **48 query / 12 KV heads**, head_dim 32 (GQA); query projection width 1,536 |
 | MoE | 8 experts, top-2 routing; SwiGLU hidden width 1,344 per expert |
-| Vocabulary | 32,768 tokens (byte-level BPE) |
-| Context length | 4,096 tokens |
+| Vocabulary | **65,536 tokens** (v2 byte-level BPE; uint16 token IDs) |
+| Maximum context capacity | **8,192 tokens** |
 | Normalization | Pre-norm RMSNorm, ε = 1e-6 |
 | Position encoding | Split-half RoPE, θ = 10,000 |
 | Embeddings | Untied input/output embeddings |
@@ -64,7 +64,7 @@ The configuration file is the source of truth. The table above is a human-readab
                              │
                              ▼
                 Untied Token Embeddings
-                      [32,768 × 1,024]
+                      [65,536 × 1,024]
                              │
                              ▼
                  ┌───────────────────────┐
@@ -77,7 +77,7 @@ The configuration file is the source of truth. The table above is a human-readab
                  │  Split-half RoPE      │
                  │      │                │
                  │  GQA Attention        │
-                 │ 16 query / 4 KV heads │
+                 │ 48 query / 12 KV heads│
                  │      │                │
                  │  Attention Projection │
                  │      │                │
@@ -96,7 +96,7 @@ The configuration file is the source of truth. The table above is a human-readab
                              │
                              ▼
                     Untied LM Head
-                    [1,024 × 32,768]
+                    [1,024 × 65,536]
                              │
                              ▼
                        Next-token logits
@@ -111,7 +111,7 @@ The configuration file is the source of truth. The table above is a human-readab
 - **Untied embeddings** keep the token input table and output projection weights separate.
 - **A single model specification** defines tensor shapes, architecture values, and interoperability contracts.
 
-The active specification uses grouped-query attention (16 query heads and 4 KV heads) and an 8-expert sparse MoE feed-forward block with top-2 routing. The total parameter count includes all experts; active parameters per token do not describe the model's full weight-storage or training-memory footprint.
+The active specification uses 48 query heads and 12 KV heads, each with 32 dimensions. The query projection is 1,536 channels (48 × 32) and the attention output projection maps it back to the 1,024-wide residual stream; KV width is 384. The 8-expert sparse MoE activates two experts per token. The previous 640M / 16Q-4KV / 32K / 4K generation remains archived for checkpoint compatibility and is not shape-compatible with the active generation. Stored parameters include all experts; active parameters per token do not describe full weight-storage or training-memory requirements.
 
 ## What is implemented
 
@@ -168,7 +168,7 @@ brainlab-train-multimodal \
   --device cuda --amp
 
 brainlab-generate --model dist/brain2/model.safetensors \
-  --tokenizer-dir data/tokenizer \
+  --tokenizer-dir data/tokenizer-64k \
   --reasoning-mode think --max-new 160 \
   --prompt "Explain this error."
 
@@ -216,7 +216,7 @@ Brain-LAB/
 ### Requirements
 
 - Python **3.11 or newer**
-- PyTorch **2.4 or newer**
+- PyTorch **2.5 or newer** (required for SDPA grouped-query attention)
 - NumPy and Safetensors
 - [`just`](https://github.com/casey/just) for the documented task commands
 - Rust toolchain for Rust components (the pinned toolchain is described in `rust-toolchain.toml`)
@@ -225,8 +225,8 @@ Brain-LAB/
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/AHK811/Brain-LAB-.git
-cd Brain-LAB-
+git clone https://github.com/AHK811/Brain-2.git
+cd Brain-2
 ```
 
 ### 2. Create a Python environment
@@ -320,20 +320,37 @@ The checked-in configuration describes the current Brain-2 experiment recipe:
 
 | Setting | Configured value |
 |---|---:|
-| Sequence length | 1,024 |
+| Model maximum context capacity | 8,192 tokens |
+| Default training sequence length | 1,024 tokens |
+| Vocabulary | 65,536 entries |
 | Micro-batch size | 1 sequence |
 | Gradient accumulation | 32 steps |
 | Tokens per optimizer step | 32,768 |
 | Total training steps | 8,000 |
 | Configured token budget | 262,144,000 tokens |
 | Warm-up | 200 steps |
-| Schedule | Cosine decay |
+| Schedule | WSD (warmup, stable and decay) |
 | Compute precision | FP16 autocast |
 | Master weights | FP32 |
 | Optimizers | Muon + AdamW parameter groups |
 | Gradient clipping | 1.0 |
 
-These values describe the configuration—not a verified training result. The repository does not currently publish a validated pretrained checkpoint. Before a full run, verify dataset acquisition, official train/validation split handling, tokenizer/model vocabulary agreement, shard freshness, and resume reproducibility. See the specification files and engineering notes before changing the pipeline.
+These values describe the configuration—not a verified training result. The repository does not currently publish a validated pretrained checkpoint. The model supports up to 8,192 tokens architecturally, but the checked-in pretraining recipe starts at 1,024 tokens; long-context quality requires staged 2K → 4K → 8K training and separate retrieval/position evaluations. Before a full run, verify dataset acquisition and licenses, train/validation splits, the exact v2 64K tokenizer, shard provenance, and resume reproducibility.
+
+## Active Brain-2 Colab training lane
+
+The generation-specific workflow is [`notebooks/colab_brain2_train.ipynb`](notebooks/colab_brain2_train.ipynb). It targets the active 725.8M native generation and starts with a 1,024-token sequence length while requiring a real, explicitly supplied and licensed corpus.
+
+Before running it:
+
+- Create or provide a 65,536-entry format-v2 tokenizer with all 14 control tokens.
+- Supply training-only tokenizer text and a separately sourced licensed corpus, or matching newly packed 64K train/validation shards.
+- Do not reuse Brain-1's 32K tokenizer or old token shards.
+- Let the notebook perform its one-step GPU fit probe before committing to the pilot budget.
+
+The notebook's configured 8,192-token context is an architectural maximum. Its default run trains at 1,024 tokens; extend through measured 2K, 4K and 8K stages only after each stage fits and validates. No T4 fit or 8K long-context quality result is claimed.
+
+The Kaggle notebook below remains available as a separate smoke-test and packaging workflow. Its default synthetic-data path is not suitable evidence of model quality.
 
 ## Kaggle GPU training
 
@@ -574,16 +591,16 @@ For a useful issue or pull request, include:
 
 Useful entry points:
 
-- [Open an issue](https://github.com/AHK811/Brain-LAB-/issues)
-- [Open a pull request](https://github.com/AHK811/Brain-LAB-/pulls)
-- [View contributors](https://github.com/AHK811/Brain-LAB-/graphs/contributors)
+- [Open an issue](https://github.com/AHK811/Brain-2/issues)
+- [Open a pull request](https://github.com/AHK811/Brain-2/pulls)
+- [View contributors](https://github.com/AHK811/Brain-2/graphs/contributors)
 
 ### Contributors
 
 The contributor panel below is generated from the repository's GitHub contribution history and updates independently of this README.
 
 <p align="center">
-  <a href="https://github.com/AHK811/Brain-LAB-/graphs/contributors">
+  <a href="https://github.com/AHK811/Brain-2/graphs/contributors">
     <img src="https://contrib.rocks/image?repo=AHK811/Brain-2" alt="Brain-2 contributors" />
   </a>
 </p>
@@ -594,6 +611,6 @@ The contributor panel below is generated from the repository's GitHub contributi
 
 **Brain-2** · Research, implementation, and measurement.
 
-[GitHub repository](https://github.com/AHK811/Brain-LAB-) · [Issues](https://github.com/AHK811/Brain-LAB-/issues) · [Discussions](https://github.com/AHK811/Brain-LAB-/discussions)
+[GitHub repository](https://github.com/AHK811/Brain-2) · [Issues](https://github.com/AHK811/Brain-2/issues) · [Discussions](https://github.com/AHK811/Brain-2/discussions)
 
 </div>
