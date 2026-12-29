@@ -54,7 +54,7 @@ The runtime configures:
 - Rootless Podman and keep-id user namespace.
 - No network.
 - Read-only container root filesystem.
-- A separate writable copy of the selected workspace.
+- A separate writable copy of the selected workspace held in a container tmpfs with explicit byte and inode limits. The source checkout is never mounted writable.
 - No host home, credentials, Docker socket, or unrelated project mounts.
 - All Linux capabilities dropped.
 - no-new-privileges.
@@ -65,7 +65,7 @@ The runtime configures:
 - Private temporary filesystem.
 - Teardown on explicit destroy and normal CLI shutdown.
 
-The source checkout is not mounted into the container. The sandbox runtime makes a bounded copy. It excludes common credential/dependency directories and filenames, rejects symlinks, and fails closed if a text file contains a probable secret according to Brain-2's heuristic secret detector.
+The source checkout is not mounted into the container. The sandbox runtime makes a bounded seed copy, transfers it into a size- and inode-limited tmpfs at `/workspace`, and removes the host seed copy. Commands therefore cannot fill the host filesystem through a writable bind mount. Artifacts are exported as a streaming tar archive into a private temporary directory. Every member path, type, apparent size, count and cumulative byte total is validated before its contents are written to host staging; sparse oversized files are rejected before expansion. The export is converted into bounded diffs and then discarded. It excludes common credential/dependency directories and filenames, rejects symlinks, and fails closed if a text file contains a probable secret according to Brain-2's heuristic secret detector.
 
 ## Artifact workflow
 
