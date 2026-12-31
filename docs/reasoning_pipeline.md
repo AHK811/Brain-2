@@ -14,7 +14,7 @@ tests/test_reasoning_posttrain.py            formatter, objective, optimizer, an
 
 Python remains responsible for model autograd, SFT, optimizer state, rollout orchestration, and reward batching. Rust handles deterministic low-latency validation, bounded local IPC, and inference candidate selection. Moving gradient training into Rust would add substantial complexity without making GPU tensor training faster; using Rust for the runtime is the more useful boundary. Performance improvement is a hypothesis to benchmark, not an assumed result.
 
-The protocol is one newline-terminated JSON object per TCP connection on `127.0.0.1:8787`. It has a 64 KiB request/response cap, a 32-connection limit, and rejects non-loopback bind addresses. Retrieved content and completions are plain untrusted strings; the verifier does not interpret them as commands.
+The protocol is HTTP `POST /verify` with a JSON body on `127.0.0.1:8787`. It has bounded request lines/headers and a 64 KiB request/response cap, a five-second connection deadline, a 32-connection limit, and rejects non-loopback bind addresses. Retrieved content and completions are plain untrusted strings; the verifier does not interpret them as commands.
 
 ## Structured cold-start SFT
 

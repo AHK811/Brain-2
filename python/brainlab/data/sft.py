@@ -133,6 +133,29 @@ def encode_chat(
                     weights.append(1.0)
                 continue
 
+            if kind in {"reasoning", "verification", "answer"}:
+                if not assistant or set(part) != {"type", "text"} or not isinstance(part["text"], str):
+                    raise ValueError(f"{kind} parts require assistant text")
+                markers = {
+                    "reasoning": ("<think>", "</think>"),
+                    "verification": ("<verify>", "</verify>"),
+                    "answer": ("<answer>", "</answer>"),
+                }
+                start_marker, end_marker = markers[kind]
+                if any(marker in part["text"] for pair in markers.values() for marker in pair):
+                    raise ValueError(f"{kind} content cannot contain structural markers")
+                start_ids = list(tokenizer.encode(start_marker, allow_special=False))
+                ids.extend(start_ids)
+                weights.extend([1.0] * len(start_ids))
+                encoded = list(tokenizer.encode(part["text"], allow_special=False))
+                ids.extend(encoded)
+                weight = objective.thought_weight if kind == "reasoning" else 1.0
+                weights.extend([weight] * len(encoded))
+                end_ids = list(tokenizer.encode(end_marker, allow_special=False))
+                ids.extend(end_ids)
+                weights.extend([1.0] * len(end_ids))
+                continue
+
             if kind == "tool_call":
                 if not assistant:
                     raise ValueError("tool calls are allowed only in assistant turns")
@@ -200,6 +223,40 @@ def encode_chat(
     ids.append(tokenizer.eos_id)
     weights.append(float(last_assistant))
     return ids, weights
+
+
+def format_reasoning_example(
+    problem: str,
+    reasoning_trace: str,
+    final_answer: str,
+    verification_trace: str = "No independent check was supplied.",
+) -> dict[str, Any]:
+    """Format a reasoning triple without expanding the checkpoint vocabulary."""
+    fields = {
+        "problem": problem,
+        "reasoning_trace": reasoning_trace,
+        "final_answer": final_answer,
+        "verification_trace": verification_trace,
+    }
+    for name, value in fields.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    markers = ("<think>", "</think>", "<verify>", "</verify>", "<answer>", "</answer>")
+    if any(marker in value for value in fields.values() for marker in markers):
+        raise ValueError("reasoning example content cannot contain structural markers")
+    return {
+        "messages": [
+            {"role": "user", "content": problem},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "reasoning", "text": reasoning_trace},
+                    {"type": "verification", "text": verification_trace},
+                    {"type": "answer", "text": final_answer},
+                ],
+            },
+        ]
+    }
 
 
 def pack_chats(

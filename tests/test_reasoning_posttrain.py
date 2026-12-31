@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import copy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import socket
 import threading
 
 import pytest
@@ -137,35 +137,32 @@ def test_grpo_update_applies_one_optimizer_step_against_frozen_reference() -> No
     assert all(parameter.grad is None for parameter in reference.parameters())
 
 
-def test_python_client_uses_bounded_loopback_json_lines_protocol() -> None:
+def test_python_client_uses_bounded_loopback_http_protocol() -> None:
     received: list[dict[str, object]] = []
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(1)
-    port = listener.getsockname()[1]
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = b'{"format_reward":1.0,"logic_reward":1.0,"reward":1.0,"answer":"5","issues":[]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
-    def serve_once() -> None:
-        with listener:
-            connection, _ = listener.accept()
-            with connection:
-                data = bytearray()
-                while not data.endswith(b"\n"):
-                    data.extend(connection.recv(4096))
-                received.append(json.loads(data[:-1]))
-                connection.sendall(
-                    b'{"format_reward":1.0,"logic_reward":1.0,"reward":1.0,\n'
-                    b'"answer":"5","issues":[]}\n'
-                )
+        def log_message(self, _format: str, *_args: object) -> None:
+            pass
 
-    thread = threading.Thread(target=serve_once, daemon=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.handle_request, daemon=True)
     thread.start()
     response = verify_completion(
         "<think>calculate</think><verify>recheck</verify><answer>5</answer>",
         "5",
         required_phrases=("5",),
-        port=port,
+        port=server.server_port,
     )
     thread.join(timeout=2)
+    server.server_close()
 
     assert response["reward"] == 1.0
     assert received == [
