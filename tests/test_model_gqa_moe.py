@@ -14,8 +14,9 @@ def manual_grouped_attention(block, x: torch.Tensor, cos: torch.Tensor, sin: tor
     attn = block.attn
     b, t, d = x.shape
     q, k, v = attn.qkv(x).split((attn.q_dim, attn.kv_dim, attn.kv_dim), dim=-1)
-    q = apply_rope(q.view(b, t, attn.n_heads, attn.head_dim).transpose(1, 2), cos, sin)
-    k = apply_rope(k.view(b, t, attn.n_kv_heads, attn.head_dim).transpose(1, 2), cos, sin)
+    q = attn.q_norm(q.view(b, t, attn.n_heads, attn.head_dim).transpose(1, 2))
+    k = attn.k_norm(k.view(b, t, attn.n_kv_heads, attn.head_dim).transpose(1, 2))
+    q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
     v = v.view(b, t, attn.n_kv_heads, attn.head_dim).transpose(1, 2)
     group = attn.n_heads // attn.n_kv_heads
     k = k.repeat_interleave(group, dim=1).float()

@@ -125,4 +125,12 @@ The current generation's per-layer attention tensors are `attn_qkv.weight [2304,
 
 The model also adds a training-only router z-loss, `mean(logsumexp(router_logits)^2)`, weighted by `router_z_loss_coef` in addition to the existing load-balancing auxiliary loss. Older 640M metadata that lacks this field defaults it to zero. Neither auxiliary term is used during inference.
 
-The larger vocabulary requires a newly trained 65,536-entry tokenizer and regenerated data shards. The context capacity is 8,192, but the starter training sequence remains shorter until staged long-context training and an actual GPU memory fit test pass. No 8K quality or T4 fit result is implied by this configuration.
+The larger vocabulary requires a newly trained 65,536-entry tokenizer and regenerated data shards. The context capacity is 8,192, but the starter training sequence remains shorter until staged long-context training and an actual GPU memory fit test pass. No 8K quality or T4 fit result is implied by this configuration. The configured 8,000-step, 1,024-token, 32-accumulation schedule represents 262,144,000 token positions only if completed; it is not an observed exposure count. No packed shards or trained checkpoint artifacts were found in the checked paths during this review.
+
+## Experimental 1.35B shared-expert generation
+
+`spec/experiments/brain2_moe_1p35b_qknorm_shared.toml` is an experimental Python architecture, not the active generation. It uses `d_model = 1280`, 24 layers, 20 query heads / 4 KV heads / `head_dim = 64`, 12 routed experts plus one always-active shared expert, QK-RMSNorm before RoPE, 65,536 vocabulary entries and an 8,192-token maximum context. Its current auxiliary and router z-loss terms remain enabled; auxiliary-loss-free dynamic bias balancing is not implemented.
+
+For `mlp_hidden = 896`, the spec computes 1,336,058,112 stored parameters, 510,304,512 active unique parameters per token, and 426,352,640 forward linear-matmul parameters. These values are exact architecture accounting, not training or capability results. The active 725M generation and its 1,024-token training sequence are unchanged. This experimental format is currently supported by Python model construction, checkpoint conversion and tests only; Rust CPU/CUDA loading and parity are not supported or validated yet. Do not use it to create a deployable checkpoint until Rust support and cross-backend parity tests are added.
+
+The experiment adds `layers.<i>.attn_q_norm.weight`, `layers.<i>.attn_k_norm.weight`, and `layers.<i>.shared_expert.mlp_{gate,up,down}.weight`. Q and K are independently RMS-normalized over `head_dim` before split-half RoPE. The shared expert output is added to the softmax-weighted top-2 routed expert outputs on every token.

@@ -44,7 +44,16 @@ KVCache = tuple[Tensor, Tensor]
 
 
 class CausalSelfAttention(nn.Module):
-    def __init__(self, d_model: int, n_heads: int, n_kv_heads: int, head_dim: int, dropout: float) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        n_kv_heads: int,
+        head_dim: int,
+        dropout: float,
+        qk_norm: bool = False,
+        norm_eps: float = 1e-6,
+    ) -> None:
         super().__init__()
         if n_kv_heads < 1 or n_heads < 1 or n_heads % n_kv_heads or head_dim < 2 or head_dim % 2:
             raise ValueError("invalid grouped-query attention dimensions")
@@ -55,6 +64,8 @@ class CausalSelfAttention(nn.Module):
         self.kv_dim = n_kv_heads * head_dim
         self.scale = 1.0 / math.sqrt(head_dim)
         self.dropout = dropout
+        self.q_norm = RMSNorm(head_dim, norm_eps) if qk_norm else nn.Identity()
+        self.k_norm = RMSNorm(head_dim, norm_eps) if qk_norm else nn.Identity()
         self.qkv = nn.Linear(d_model, self.q_dim + 2 * self.kv_dim, bias=False)
         self.proj = nn.Linear(self.q_dim, d_model, bias=False)
 
@@ -74,6 +85,7 @@ class CausalSelfAttention(nn.Module):
         q = q.view(batch, sequence, self.n_heads, self.head_dim).transpose(1, 2)
         k = k.view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = v.view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        q, k = self.q_norm(q), self.k_norm(k)
         cos, sin = cos.to(q.dtype), sin.to(q.dtype)
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
         repeat = self.n_heads // self.n_kv_heads
@@ -110,6 +122,7 @@ class CausalSelfAttention(nn.Module):
         q = q.view(b, t, self.n_heads, self.head_dim).transpose(1, 2)
         k = k.view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = v.view(b, t, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        q, k = self.q_norm(q), self.k_norm(k)
         cos, sin = cos.to(q.dtype), sin.to(q.dtype)
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
         offset = 0
@@ -144,11 +157,19 @@ class SwiGLUMLP(nn.Module):
 
 
 class SparseMoE(nn.Module):
-    def __init__(self, d_model: int, hidden: int, n_experts: int, experts_per_token: int) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        hidden: int,
+        n_experts: int,
+        experts_per_token: int,
+        shared_expert: bool = False,
+    ) -> None:
         super().__init__()
         self.experts_per_token = experts_per_token
         self.router = nn.Linear(d_model, n_experts, bias=False)
         self.experts = nn.ModuleList(SwiGLUMLP(d_model, hidden) for _ in range(n_experts))
+        self.shared_expert = SwiGLUMLP(d_model, hidden) if shared_expert else None
 
     def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         flat = x.reshape(-1, x.shape[-1])
@@ -158,6 +179,8 @@ class SparseMoE(nn.Module):
             weights = scores.gather(1, selected).softmax(dim=-1)
             probabilities = scores.softmax(dim=-1)
         out = torch.zeros_like(flat)
+        if self.shared_expert is not None:
+            out = out + self.shared_expert(flat)
         for index, expert in enumerate(self.experts):
             tokens, slots = torch.where(selected == index)
             if tokens.numel():
@@ -178,15 +201,19 @@ class SparseMoE(nn.Module):
 class TransformerBlock(nn.Module):
     def __init__(self, d_model: int, n_heads: int, n_kv_heads: int, head_dim: int,
                  hidden: int, dropout: float, rms_eps: float, n_experts: int, experts_per_token: int,
-                 router_aux_loss_coef: float = 0.0, router_z_loss_coef: float = 0.0) -> None:
+                 router_aux_loss_coef: float = 0.0, router_z_loss_coef: float = 0.0,
+                 shared_expert: bool = False, qk_norm: bool = False) -> None:
         super().__init__()
         self.attn_norm = RMSNorm(d_model, rms_eps)
-        self.attn = CausalSelfAttention(d_model, n_heads, n_kv_heads, head_dim, dropout)
+        self.attn = CausalSelfAttention(d_model, n_heads, n_kv_heads, head_dim, dropout, qk_norm, rms_eps)
         self.mlp_norm = RMSNorm(d_model, rms_eps)
         self.router_aux_loss_coef = router_aux_loss_coef
         self.router_z_loss_coef = router_z_loss_coef
-        self.mlp = (SwiGLUMLP(d_model, hidden) if n_experts == 1 else
-                    SparseMoE(d_model, hidden, n_experts, experts_per_token))
+        self.mlp = (
+            SwiGLUMLP(d_model, hidden)
+            if n_experts == 1 and not shared_expert
+            else SparseMoE(d_model, hidden, n_experts, experts_per_token, shared_expert)
+        )
 
     def _forward(self, x: Tensor, cos: Tensor, sin: Tensor, cache: KVCache | None) -> tuple[Tensor, Tensor, KVCache]:
         attention, updated = self.attn(self.attn_norm(x), cos, sin, cache)

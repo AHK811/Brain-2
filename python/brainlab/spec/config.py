@@ -27,6 +27,8 @@ _MODEL_KEYS = (
     "experts_per_token",
     "router_aux_loss_coef",
     "router_z_loss_coef",
+    "shared_expert",
+    "qk_norm",
     "rms_norm_eps",
     "rope_theta",
     "dropout",
@@ -63,6 +65,8 @@ class ModelSpec:
     param_budget: int
     param_tolerance: float
     router_z_loss_coef: float = 0.0
+    shared_expert: bool = False
+    qk_norm: bool = False
 
     @property
     def q_dim(self) -> int:
@@ -88,7 +92,10 @@ class ModelSpec:
     def active_param_count(self) -> int:
         d, h, v = self.d_model, self.mlp_hidden, self.vocab_size
         embeddings = v * d if self.tie_embeddings else 2 * v * d
-        per_layer = self.qkv_out * d + self.q_dim * d + 2 * d + 3 * self.experts_per_token * h * d
+        active_experts = self.experts_per_token + int(self.shared_expert)
+        qk_norm = 2 * self.head_dim if self.qk_norm else 0
+        per_layer = self.qkv_out * d + self.q_dim * d + 2 * d + qk_norm
+        per_layer += 3 * active_experts * h * d
         if self.n_experts > 1:
             per_layer += self.n_experts * d
         return embeddings + self.n_layers * per_layer + d
@@ -96,7 +103,8 @@ class ModelSpec:
     @property
     def forward_matmul_param_count(self) -> int:
         d, h = self.d_model, self.mlp_hidden
-        per_layer = self.qkv_out * d + self.q_dim * d + 3 * self.experts_per_token * h * d
+        active_experts = self.experts_per_token + int(self.shared_expert)
+        per_layer = self.qkv_out * d + self.q_dim * d + 3 * active_experts * h * d
         if self.n_experts > 1:
             per_layer += self.n_experts * d
         return self.n_layers * per_layer + self.vocab_size * d
@@ -115,9 +123,17 @@ class ModelSpec:
             shapes[p + "attn_norm.weight"] = (d,)
             shapes[p + "attn_qkv.weight"] = (self.qkv_out, d)
             shapes[p + "attn_proj.weight"] = (d, self.q_dim)
+            if self.qk_norm:
+                shapes[p + "attn_q_norm.weight"] = (self.head_dim,)
+                shapes[p + "attn_k_norm.weight"] = (self.head_dim,)
             shapes[p + "mlp_norm.weight"] = (d,)
             if self.n_experts > 1:
                 shapes[p + "mlp_router.weight"] = (self.n_experts, d)
+            if self.shared_expert:
+                prefix = p + "shared_expert."
+                shapes[prefix + "mlp_gate.weight"] = (h, d)
+                shapes[prefix + "mlp_up.weight"] = (h, d)
+                shapes[prefix + "mlp_down.weight"] = (d, h)
             for expert in range(self.n_experts):
                 prefix = p if self.n_experts == 1 else f"{p}experts.{expert}."
                 shapes[prefix + "mlp_gate.weight"] = (h, d)
@@ -132,8 +148,12 @@ class ModelSpec:
             raise ValueError("model dimensions and parameter budget must be positive integers")
         if self.n_heads % self.n_kv_heads:
             raise ValueError("n_heads must be divisible by n_kv_heads")
-        if type(self.n_experts) is not int or self.n_experts not in {1, 4, 8}:
-            raise ValueError("n_experts must be 1, 4 or 8")
+        if type(self.n_experts) is not int or self.n_experts not in {1, 4, 8, 12, 16}:
+            raise ValueError("n_experts must be 1, 4, 8, 12 or 16")
+        if type(self.shared_expert) is not bool or type(self.qk_norm) is not bool:
+            raise ValueError("shared_expert and qk_norm must be booleans")
+        if self.shared_expert and self.n_experts == 1:
+            raise ValueError("a shared expert requires at least two routed experts")
         if self.experts_per_token not in {1, 2} or self.experts_per_token > self.n_experts:
             raise ValueError("experts_per_token must be 1 or 2 and no greater than n_experts")
         if not math.isfinite(self.router_aux_loss_coef) or self.router_aux_loss_coef < 0:

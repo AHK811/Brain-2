@@ -1,0 +1,25 @@
+[model]
+name = "brainlab-moe-1p35b-qknorm-shared-experimental"
+d_model = 1280
+n_layers = 24
+n_heads = 20
+n_kv_heads = 4
+head_dim = 64
+vocab_size = 65536
+context_len = 8192
+mlp_hidden = 896
+n_experts = 12
+experts_per_token = 2
+router_aux_loss_coef = 0.01
+router_z_loss_coef = 0.0001
+shared_expert = true
+qk_norm = true
+rms_norm_eps = 1e-6
+rope_theta = 100000.0
+dropout = 0.0
+tie_embeddings = false
+qkv_fused = true
+init_std = 0.02
+residual_scale_layers = 24
+param_budget = 1336058112
+param_tolerance = 0.01

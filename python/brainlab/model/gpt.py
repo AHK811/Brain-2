@@ -32,6 +32,8 @@ class TransformerLM(nn.Module):
                 spec.experts_per_token,
                 spec.router_aux_loss_coef,
                 spec.router_z_loss_coef,
+                spec.shared_expert,
+                spec.qk_norm,
             )
             for _ in range(spec.n_layers)
         )
@@ -55,6 +57,8 @@ class TransformerLM(nn.Module):
         for block in self.blocks:
             nn.init.normal_(block.attn.proj.weight, mean=0.0, std=residual_std)
             experts = block.mlp.experts if isinstance(block.mlp, SparseMoE) else (block.mlp,)
+            if isinstance(block.mlp, SparseMoE) and block.mlp.shared_expert is not None:
+                experts = (*experts, block.mlp.shared_expert)
             for expert in experts:
                 nn.init.normal_(expert.down.weight, mean=0.0, std=residual_std)
 

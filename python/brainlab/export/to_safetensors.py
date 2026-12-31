@@ -22,6 +22,8 @@ BLOCK_TO_FORMAT = {
     "attn_norm.weight": "attn_norm.weight",
     "attn.qkv.weight": "attn_qkv.weight",
     "attn.proj.weight": "attn_proj.weight",
+    "attn.q_norm.weight": "attn_q_norm.weight",
+    "attn.k_norm.weight": "attn_k_norm.weight",
     "mlp_norm.weight": "mlp_norm.weight",
     "mlp.router.weight": "mlp_router.weight",
     "mlp.gate.weight": "mlp_gate.weight",
@@ -35,6 +37,8 @@ FORMAT_TO_EXPERT = {v: k for k, v in EXPERT_TO_FORMAT.items()}
 
 def module_to_format(rest: str) -> str:
     parts = rest.split(".")
+    if rest.startswith("mlp.shared_expert."):
+        return f"shared_expert.mlp_{EXPERT_TO_FORMAT[parts[2]]}.weight"
     if rest.startswith("mlp.experts."):
         return f"experts.{parts[2]}.{EXPERT_TO_FORMAT[parts[3]]}.weight"
     return BLOCK_TO_FORMAT[rest]
@@ -42,6 +46,8 @@ def module_to_format(rest: str) -> str:
 
 def format_to_module(rest: str) -> str:
     parts = rest.split(".")
+    if rest.startswith("shared_expert."):
+        return f"mlp.shared_expert.{FORMAT_TO_EXPERT[parts[1]]}.weight"
     if rest.startswith("experts."):
         return f"mlp.experts.{parts[1]}.{FORMAT_TO_EXPERT[parts[2]]}.weight"
     return FORMAT_TO_BLOCK[rest]
