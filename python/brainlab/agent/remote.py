@@ -23,7 +23,7 @@ Verify changes with tests and report exact evidence, limitations and remaining r
 
 TOOL_DESCRIPTIONS = {
     "repo_list_files": "List regular files beneath the selected repository directory.",
-    "repo_read_file": "Read a bounded UTF-8 text file inside the repository workspace.",
+    "repo_read_file": "Read a bounded UTF-8 file or line range; the response includes a SHA-256 of secret-redacted content and line metadata.",
     "repo_search_text": "Search bounded repository text for a literal query.",
     "repo_git_status": "Read Git working-tree status. This does not modify the repository.",
     "repo_git_diff": "Read a bounded Git diff. This does not modify the repository.",

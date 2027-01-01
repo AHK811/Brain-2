@@ -28,7 +28,7 @@ Report changed paths, test evidence, source identifiers, uncertainties and remai
 
 TOOL_INSTRUCTIONS = """Available structured tools (exact names and JSON arguments):
 - repo_list_files: {"path":"relative/path/or/dot","limit":100}
-- repo_read_file: {"path":"relative/file"}
+- repo_read_file: {"path":"relative/file","start_line":1,"end_line":80} (line bounds optional; response includes a secret-redacted content SHA-256 and line metadata)
 - repo_search_text: {"query":"text","path":".","limit":30}
 - repo_git_status: {}
 - repo_git_diff: {"path":"relative/path"}  (path optional)

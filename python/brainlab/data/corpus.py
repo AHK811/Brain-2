@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -86,12 +86,52 @@ def val_stride(val_ratio: float) -> int:
     return max(1, math.floor(1.0 / val_ratio + 0.5))
 
 
-def split_files(files: Iterable[tuple[str, str]], val_ratio: float) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+def split_files(
+    files: Iterable[tuple[str, str]],
+    val_ratio: float,
+    group_ids: Mapping[str, str] | None = None,
+    seed: int = 0,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     ordered = sorted(files, key=lambda item: item[0])
     if not ordered:
         return [], []
     if not 0.0 <= val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in [0,1), got {val_ratio}")
+    if group_ids is not None:
+        names = [name for name, _ in ordered]
+        if len(set(names)) != len(names):
+            raise ValueError("group-based split requires unique file names")
+        missing = sorted(set(names) - set(group_ids))
+        unknown = sorted(set(group_ids) - set(names))
+        if missing or unknown:
+            details = []
+            if missing:
+                details.append(f"missing group IDs for {len(missing)} files (for example {missing[:3]})")
+            if unknown:
+                details.append(f"unknown file names in group manifest (for example {unknown[:3]})")
+            raise ValueError("group manifest does not match corpus: " + "; ".join(details))
+        normalized_groups: dict[str, str] = {}
+        for name in names:
+            group_id = group_ids[name]
+            if not isinstance(group_id, str) or not group_id.strip():
+                raise ValueError(f"group ID for {name!r} must be a non-empty string")
+            normalized_groups[name] = group_id.strip()
+        if val_ratio == 0.0:
+            return ordered, []
+
+        unique_groups = sorted(set(normalized_groups.values()))
+        if len(unique_groups) < 2:
+            raise ValueError("group-based validation split requires at least two groups")
+        val_count = min(len(unique_groups) - 1, max(1, math.floor(len(unique_groups) * val_ratio + 0.5)))
+        ranked_groups = sorted(
+            unique_groups,
+            key=lambda group: hashlib.sha256(f"{seed}\0{group}".encode("utf-8")).digest(),
+        )
+        val_groups = set(ranked_groups[:val_count])
+        train_files = [item for item in ordered if normalized_groups[item[0]] not in val_groups]
+        val_files = [item for item in ordered if normalized_groups[item[0]] in val_groups]
+        return train_files, val_files
+
     stride = val_stride(val_ratio)
     val_idx = {index for index in range(len(ordered)) if stride != NO_VAL and index % stride == 0}
     train_files = [item for index, item in enumerate(ordered) if index not in val_idx]

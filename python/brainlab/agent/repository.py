@@ -1,22 +1,32 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 import os
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 
 from brainlab.eval.tools import Tool, ToolError, ToolRunner
-from brainlab.security.secrets import redact_probable_secrets
+from brainlab.security.secrets import redact_probable_secrets, secret_spans
+
+
+def _redact_preserving_line_breaks(text: str) -> str:
+    for start, end in reversed(secret_spans(text)):
+        line_breaks = "".join(character for character in text[start:end] if character in "\r\n")
+        text = text[:start] + "[REDACTED_SECRET]" + line_breaks + text[end:]
+    return text
 
 
 @dataclass(frozen=True)
 class RepositoryLimits:
     max_file_bytes: int = 128_000
     max_result_bytes: int = 24_000
+    max_read_lines: int = 2_000
     max_list_entries: int = 250
     max_search_files: int = 2_000
     max_search_matches: int = 80
@@ -50,6 +60,8 @@ class RepositoryWorkspace:
     def _path(self, raw: str, *, must_exist: bool = False) -> Path:
         if not isinstance(raw, str) or not raw or "\x00" in raw:
             raise ToolError("path must be a non-empty relative string")
+        if Path(raw).is_absolute() or PureWindowsPath(raw).is_absolute():
+            raise ToolError("absolute paths and parent traversal are not allowed")
         rel = PurePosixPath(raw.replace("\\", "/"))
         if rel.is_absolute() or any(part == ".." for part in rel.parts):
             raise ToolError("absolute paths and parent traversal are not allowed")
@@ -61,7 +73,10 @@ class RepositoryWorkspace:
             current = current / part
             if current.is_symlink():
                 raise ToolError("symlink traversal is not allowed")
-        resolved = candidate.resolve(strict=must_exist)
+        try:
+            resolved = candidate.resolve(strict=must_exist)
+        except OSError as exc:
+            raise ToolError("requested repository path does not exist or cannot be resolved") from exc
         try:
             resolved.relative_to(self.root)
         except ValueError as exc:
@@ -91,15 +106,53 @@ class RepositoryWorkspace:
                 break
         return {"entries": rows, "truncated": truncated}
 
-    def read_file(self, path: str) -> dict[str, str]:
+    def read_file(
+        self, path: str, start_line: int = 1, end_line: int | None = None
+    ) -> dict[str, Any]:
+        if type(start_line) is not int or start_line < 1:
+            raise ToolError("start_line must be a positive integer")
+        if end_line is not None and (type(end_line) is not int or end_line < start_line):
+            raise ToolError("end_line must be an integer greater than or equal to start_line")
+        if end_line is not None and end_line - start_line + 1 > self.limits.max_read_lines:
+            raise ToolError(f"line range exceeds the {self.limits.max_read_lines}-line limit")
         target = self._path(path, must_exist=True)
         if not target.is_file() or target.stat().st_size > self.limits.max_file_bytes:
             raise ToolError(f"file must be regular and <= {self.limits.max_file_bytes} bytes")
         try:
-            text = target.read_text(encoding="utf-8")
+            raw = target.read_bytes()
+            if len(raw) > self.limits.max_file_bytes:
+                raise ToolError(f"file must be regular and <= {self.limits.max_file_bytes} bytes")
+            text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ToolError("file is not valid UTF-8 text") from exc
-        return {"path": target.relative_to(self.root).as_posix(), "text": redact_probable_secrets(text)}
+        except OSError as exc:
+            raise ToolError("file could not be read") from exc
+
+        lines = text.splitlines(keepends=True)
+        total_lines = len(lines)
+        if total_lines > self.limits.max_read_lines and end_line is None:
+            raise ToolError(
+                f"file exceeds the {self.limits.max_read_lines}-line read limit; request a line range"
+            )
+        if total_lines and start_line > total_lines:
+            raise ToolError(f"start_line exceeds the file's {total_lines} lines")
+        actual_end = min(end_line, total_lines) if end_line is not None else total_lines
+        safe_text = _redact_preserving_line_breaks(text)
+        safe_lines = safe_text.splitlines(keepends=True)
+        excerpt = "".join(safe_lines[start_line - 1:actual_end]) if total_lines else ""
+        result = {
+            "path": target.relative_to(self.root).as_posix(),
+            "text": excerpt,
+            "content_sha256": hashlib.sha256(safe_text.encode("utf-8")).hexdigest(),
+            "line_start": start_line,
+            "line_end": actual_end,
+            "total_lines": total_lines,
+        }
+        if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > self.limits.max_result_bytes:
+            raise ToolError(
+                f"file read result exceeds the {self.limits.max_result_bytes}-byte limit; request a narrower line range"
+            )
+        return result
 
     def search_text(self, query: str, path: str = ".", limit: int = 30) -> dict[str, Any]:
         if not isinstance(query, str) or not query.strip() or len(query) > 500:
@@ -169,12 +222,13 @@ class RepositoryWorkspace:
             raise ToolError("read_files paths must be unique")
         files = [self.read_file(path) for path in paths]
         total_bytes = sum(len(item["text"].encode("utf-8")) for item in files)
-        if total_bytes > self.limits.max_result_bytes:
+        result = {"files": files, "file_count": len(files), "total_bytes": total_bytes}
+        if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > self.limits.max_result_bytes:
             raise ToolError(
                 f"combined read exceeds the {self.limits.max_result_bytes}-byte tool-result limit; "
                 "read fewer or smaller files"
             )
-        return {"files": files, "file_count": len(files), "total_bytes": total_bytes}
+        return result
 
     def apply_file_batch(self, edits: list[dict[str, str]]) -> dict[str, Any]:
         """Approve and apply a bounded batch of text-file replacements.
@@ -387,8 +441,13 @@ def create_repository_tool_runner(
             "type": "object", "properties": {"path": {"type": "string", "maxLength": 512}, "limit": {"type": "integer"}},
             "required": [], "additionalProperties": False,
         }),
-        "repo_read_file": Tool(lambda path: workspace.read_file(path), {
-            "type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 512}},
+        "repo_read_file": Tool(
+            lambda path, start_line=1, end_line=None: workspace.read_file(path, start_line, end_line), {
+            "type": "object", "properties": {
+                "path": {"type": "string", "minLength": 1, "maxLength": 512},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
             "required": ["path"], "additionalProperties": False,
         }),
         "repo_search_text": Tool(lambda query, path=".", limit=30: workspace.search_text(query, path, limit), {

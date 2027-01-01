@@ -153,10 +153,21 @@ class TransformerLM(nn.Module):
         if cache is not None:
             if len(cache) != len(self.blocks):
                 raise ValueError("cache must contain one K/V pair per layer")
-            offset = cache[0][0].shape[2]
-            expected = (ids.shape[0], self.spec.n_kv_heads, offset, self.spec.head_dim)
-            for k, v in cache:
-                if tuple(k.shape) != expected or tuple(v.shape) != expected:
+            if any(not isinstance(layer_cache, KVCache) for layer_cache in cache):
+                raise ValueError("cache must contain one KVCache per layer")
+            offset = cache[0].length
+            expected_prefix = (ids.shape[0], self.spec.n_kv_heads)
+            for layer_cache in cache:
+                k, v = layer_cache.keys, layer_cache.values
+                if (
+                    layer_cache.length != offset
+                    or tuple(k.shape[:2]) != expected_prefix
+                    or tuple(v.shape[:2]) != expected_prefix
+                    or k.shape[3] != self.spec.head_dim
+                    or v.shape[3] != self.spec.head_dim
+                    or k.shape[2] < offset
+                    or v.shape[2] < offset
+                ):
                     raise ValueError("cache K/V shapes do not match model, batch or sequence length")
                 if k.device != ids.device or v.device != ids.device or k.dtype != v.dtype:
                     raise ValueError("cache device or dtype mismatch")

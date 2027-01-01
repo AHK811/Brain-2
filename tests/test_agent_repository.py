@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from brainlab.agent.repository import RepositoryWorkspace, create_repository_tool_runner
+from brainlab.agent.repository import RepositoryLimits, RepositoryWorkspace, create_repository_tool_runner
 from brainlab.eval.tools import ToolError
 
 
@@ -20,6 +21,99 @@ def test_workspace_reads_files_and_hides_git_metadata(tmp_path: Path) -> None:
     assert "src/app.py" in paths
     assert not any(path.startswith(".git/") for path in paths)
     assert workspace.search_text("secure")["matches"][0]["path"] == "src/app.py"
+
+
+def test_read_file_supports_bounded_line_ranges_with_content_digest(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    source = b"first\r\nsecond\r\nthird\r\n"
+    (root / "example.py").write_bytes(source)
+    workspace = RepositoryWorkspace(root)
+
+    excerpt = workspace.read_file("example.py", start_line=2, end_line=3)
+    assert excerpt == {
+        "path": "example.py",
+        "text": "second\r\nthird\r\n",
+        "content_sha256": hashlib.sha256(source.decode("utf-8").encode("utf-8")).hexdigest(),
+        "line_start": 2,
+        "line_end": 3,
+        "total_lines": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("start_line", "end_line"),
+    [(0, 1), (2, 1), (True, 1), (1, 2001)],
+)
+def test_read_file_rejects_invalid_or_oversized_line_ranges(
+    tmp_path: Path, start_line: int, end_line: int
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "example.py").write_bytes(b"one\ntwo\n")
+    workspace = RepositoryWorkspace(root)
+    with pytest.raises(ToolError):
+        workspace.read_file("example.py", start_line=start_line, end_line=end_line)
+
+
+def test_registered_read_tool_accepts_line_ranges_and_rejects_extra_arguments(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "example.py").write_bytes(b"one\ntwo\n")
+    runner = create_repository_tool_runner(RepositoryWorkspace(root))
+    call = json.dumps({
+        "name": "repo_read_file",
+        "arguments": {"path": "example.py", "start_line": 2, "end_line": 2},
+    }).encode()
+    result = json.loads(runner.dispatch(call))
+    assert result["text"] == "two\n"
+    assert result["line_start"] == 2 and result["line_end"] == 2
+    assert len(result["content_sha256"]) == 64
+    invalid = json.dumps({
+        "name": "repo_read_file",
+        "arguments": {"path": "example.py", "unknown": True},
+    }).encode()
+    with pytest.raises(ToolError):
+        runner.dispatch(invalid)
+
+
+def test_read_file_hash_covers_redacted_content_only(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    raw = "api_key = " + "a" * 32 + "\n"
+    (root / "secret.py").write_text(raw, encoding="utf-8")
+    result = RepositoryWorkspace(root).read_file("secret.py")
+
+    assert "[REDACTED_SECRET]" in result["text"]
+    assert result["content_sha256"] == hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
+    assert result["content_sha256"] != hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def test_read_file_redacts_multiline_secrets_without_shifting_line_ranges(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "keys.txt").write_bytes(
+        b"before\n-----BEGIN PRIVATE KEY-----\nsecret-body\n-----END PRIVATE KEY-----\nafter\n"
+    )
+    workspace = RepositoryWorkspace(root)
+
+    redacted_secret_line = workspace.read_file("keys.txt", start_line=3, end_line=3)
+    final_line = workspace.read_file("keys.txt", start_line=5, end_line=5)
+
+    assert "secret-body" not in redacted_secret_line["text"]
+    assert redacted_secret_line["line_start"] == redacted_secret_line["line_end"] == 3
+    assert final_line["text"] == "after\n"
+    assert final_line["line_start"] == final_line["line_end"] == 5
+
+
+def test_read_file_enforces_serialized_result_size_limit(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "example.py").write_text("x" * 100, encoding="utf-8")
+    workspace = RepositoryWorkspace(root, limits=RepositoryLimits(max_result_bytes=80))
+
+    with pytest.raises(ToolError, match="result exceeds"):
+        workspace.read_file("example.py")
 
 
 def test_workspace_rejects_parent_absolute_and_symlink_escape(tmp_path: Path) -> None:
@@ -66,7 +160,7 @@ def test_test_execution_is_disabled_and_confined_to_tests(tmp_path: Path) -> Non
         approve=lambda action, detail: action == "run_tests" and detail == "tests/test_ok.py",
     )
     result = workspace.run_tests("tests/test_ok.py")
-    assert result["exit_code"] == 0
+    assert result["exit_code"] == 0, result
     with pytest.raises(ToolError, match="only the repository tests"):
         workspace.run_tests("src/malicious.py")
 

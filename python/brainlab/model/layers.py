@@ -40,7 +40,75 @@ def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return x * cos + rotate_half(x) * sin
 
 
-KVCache = tuple[Tensor, Tensor]
+class KVCache:
+    __slots__ = ("keys", "values", "length")
+
+    def __init__(self, keys: Tensor, values: Tensor, length: int) -> None:
+        if (
+            keys.shape != values.shape
+            or keys.ndim != 4
+            or keys.shape[2] < 1
+            or keys.device != values.device
+            or keys.dtype != values.dtype
+            or not 0 <= length <= keys.shape[2]
+        ):
+            raise ValueError("invalid K/V cache storage")
+        self.keys = keys
+        self.values = values
+        self.length = length
+
+    @property
+    def capacity(self) -> int:
+        return self.keys.shape[2]
+
+    @classmethod
+    def from_tokens(cls, keys: Tensor, values: Tensor) -> KVCache:
+        length = keys.shape[2]
+        if length < 1:
+            raise ValueError("cannot initialize a KVCache without tokens")
+        capacity = max(16, 1 << (length - 1).bit_length())
+        storage_shape = (*keys.shape[:2], capacity, keys.shape[3])
+        key_storage = torch.empty(storage_shape, device=keys.device, dtype=keys.dtype)
+        value_storage = torch.empty(storage_shape, device=values.device, dtype=values.dtype)
+        key_storage[:, :, :length].copy_(keys)
+        value_storage[:, :, :length].copy_(values)
+        return cls(key_storage, value_storage, length)
+
+    def append(self, keys: Tensor, values: Tensor) -> None:
+        if keys.shape != values.shape or keys.ndim != 4 or keys.shape[2] < 1:
+            raise ValueError("appended K/V tensors must have matching B,H,T,D shapes")
+        if keys.shape[:2] != self.keys.shape[:2] or keys.shape[3] != self.keys.shape[3]:
+            raise ValueError("appended K/V tensor shape does not match cache")
+        if keys.device != self.keys.device or values.device != self.values.device:
+            raise ValueError("appended K/V device does not match cache")
+        if keys.dtype != self.keys.dtype or values.dtype != self.values.dtype:
+            raise ValueError("appended K/V dtype does not match cache")
+        new_length = self.length + keys.shape[2]
+        if new_length > self.capacity:
+            capacity = max(new_length, self.capacity * 2)
+            storage_shape = (*self.keys.shape[:2], capacity, self.keys.shape[3])
+            key_storage = torch.empty(storage_shape, device=self.keys.device, dtype=self.keys.dtype)
+            value_storage = torch.empty(storage_shape, device=self.values.device, dtype=self.values.dtype)
+            key_storage[:, :, :self.length].copy_(self.keys[:, :, :self.length])
+            value_storage[:, :, :self.length].copy_(self.values[:, :, :self.length])
+            self.keys = key_storage
+            self.values = value_storage
+        self.keys[:, :, self.length:new_length].copy_(keys)
+        self.values[:, :, self.length:new_length].copy_(values)
+        self.length = new_length
+
+    def active(self) -> tuple[Tensor, Tensor]:
+        return self.keys[:, :, :self.length], self.values[:, :, :self.length]
+
+    def __getitem__(self, index: int) -> Tensor:
+        if index in (0, -2):
+            return self.keys[:, :, :self.length]
+        if index in (1, -1):
+            return self.values[:, :, :self.length]
+        raise IndexError("KVCache index must be 0 (keys) or 1 (values)")
+
+    def __len__(self) -> int:
+        return 2
 
 
 class CausalSelfAttention(nn.Module):
@@ -116,7 +184,14 @@ class CausalSelfAttention(nn.Module):
             "projection_contribution_share": contribution_share,
         }
 
-    def forward(self, x: Tensor, cos: Tensor, sin: Tensor, cache: KVCache | None = None) -> tuple[Tensor, KVCache]:
+    def forward(
+        self,
+        x: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        cache: KVCache | None = None,
+        use_cache: bool = False,
+    ) -> tuple[Tensor, KVCache | tuple[Tensor, Tensor]]:
         b, t, d = x.shape
         q, k, v = self.qkv(x).split((self.q_dim, self.kv_dim, self.kv_dim), dim=-1)
         q = q.view(b, t, self.n_heads, self.head_dim).transpose(1, 2)
@@ -125,11 +200,18 @@ class CausalSelfAttention(nn.Module):
         q, k = self.q_norm(q), self.k_norm(k)
         cos, sin = cos.to(q.dtype), sin.to(q.dtype)
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
-        offset = 0
-        if cache is not None:
-            offset = cache[0].shape[2]
-            k = torch.cat((cache[0], k), dim=2)
-            v = torch.cat((cache[1], v), dim=2)
+        offset = cache.length if cache is not None else 0
+        if use_cache:
+            if cache is None:
+                cache = KVCache.from_tokens(k, v)
+            else:
+                cache.append(k, v)
+            k, v = cache.active()
+            updated: KVCache | tuple[Tensor, Tensor] = cache
+        else:
+            if cache is not None:
+                raise ValueError("cache input requires use_cache=True")
+            updated = (k, v)
         mask = None
         if offset and t > 1:
             query_positions = offset + torch.arange(t, device=x.device)
@@ -142,7 +224,7 @@ class CausalSelfAttention(nn.Module):
             dropout_p=self.dropout if self.training else 0.0,
             enable_gqa=self.n_heads != self.n_kv_heads,
         )
-        return self.proj(out.transpose(1, 2).reshape(b, t, self.q_dim)), (k, v)
+        return self.proj(out.transpose(1, 2).reshape(b, t, self.q_dim)), updated
 
 
 class SwiGLUMLP(nn.Module):
@@ -215,8 +297,15 @@ class TransformerBlock(nn.Module):
             else SparseMoE(d_model, hidden, n_experts, experts_per_token, shared_expert)
         )
 
-    def _forward(self, x: Tensor, cos: Tensor, sin: Tensor, cache: KVCache | None) -> tuple[Tensor, Tensor, KVCache]:
-        attention, updated = self.attn(self.attn_norm(x), cos, sin, cache)
+    def _forward(
+        self,
+        x: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        cache: KVCache | None,
+        use_cache: bool = False,
+    ) -> tuple[Tensor, Tensor, KVCache | tuple[Tensor, Tensor]]:
+        attention, updated = self.attn(self.attn_norm(x), cos, sin, cache, use_cache)
         x = x + attention
         normalized = self.mlp_norm(x)
         if isinstance(self.mlp, SparseMoE):
@@ -232,5 +321,7 @@ class TransformerBlock(nn.Module):
         return x, balance
 
     def forward_cached(self, x: Tensor, cos: Tensor, sin: Tensor, cache: KVCache | None) -> tuple[Tensor, KVCache]:
-        x, _, updated = self._forward(x, cos, sin, cache)
+        x, _, updated = self._forward(x, cos, sin, cache, use_cache=True)
+        if not isinstance(updated, KVCache):
+            raise RuntimeError("cached attention did not return a KVCache")
         return x, updated

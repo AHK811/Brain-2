@@ -124,10 +124,34 @@ def test_cached_decoding_reproduces_the_full_forward(smoke_spec) -> None:
         worst = (logits - full).abs().max().item()
         assert worst < 2e-4, f"cached attention drifts from the full pass by {worst}"
         step, single = model.forward_cached(ids[:, :11])
+        first_cache = single[0]
+        first_storage = first_cache.keys.data_ptr()
+        first_capacity = first_cache.capacity
         last, single = model.forward_cached(ids[:, 11:], cache=single)
         assert (step - full[:, :11]).abs().max().item() < 2e-4, "the cached prefix must match the full pass"
         assert (last - full[:, 11:12]).abs().max().item() < 2e-4, "token-at-a-time decode must match the full pass"
+        assert single[0].length == 12
+        assert single[0].capacity == first_capacity
+        assert single[0].keys.data_ptr() == first_storage
         assert all(kv[0].shape == (1, model.spec.n_kv_heads, 12, model.spec.head_dim) for kv in single)
+
+
+def test_kv_cache_grows_geometrically_and_keeps_logits_parity(smoke_spec) -> None:
+    torch.manual_seed(1)
+    model = TransformerLM(smoke_spec).eval()
+    ids = torch.randint(0, smoke_spec.vocab_size, (1, 17))
+    with torch.no_grad():
+        full = model(ids)
+        prefix, cache = model.forward_cached(ids[:, :16])
+        assert cache[0].capacity >= 16
+        prefix_storage = cache[0].keys.data_ptr()
+        suffix, cache = model.forward_cached(ids[:, 16:], cache=cache)
+
+    assert cache[0].length == ids.shape[1]
+    assert cache[0].capacity >= cache[0].length
+    assert cache[0].capacity > 16
+    assert cache[0].keys.data_ptr() != prefix_storage
+    assert torch.allclose(torch.cat((prefix, suffix), dim=1), full, atol=2e-4, rtol=2e-4)
 
 
 def test_cached_forward_refuses_a_train_mode_and_an_overlong_context(smoke_spec) -> None:

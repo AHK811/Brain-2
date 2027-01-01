@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -117,6 +118,19 @@ def _validate_split(split_dir: Path, seq_len: int) -> int:
     return sum(shard.n_sequences for shard in shards)
 
 
+def load_group_manifest(path: Path) -> dict[str, str]:
+    try:
+        manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"cannot read group manifest {path}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise SystemExit(f"group manifest {path} must be a JSON object mapping file paths to group IDs")
+    invalid = [name for name, group_id in manifest.items() if not isinstance(name, str) or not isinstance(group_id, str) or not group_id.strip()]
+    if invalid:
+        raise SystemExit(f"group manifest {path} contains invalid file paths or empty/non-string group IDs")
+    return manifest
+
+
 def _replace_split_directories(staged_root: Path, out_dir: Path) -> None:
     """Replace train and val as one rollback-safe dataset update."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -156,15 +170,23 @@ def prepare(
     tokenizer_corpus: Path | None = None,
     tokenizer_dir: Path | None = None,
     smoke_mode: bool = False,
+    group_ids: dict[str, str] | None = None,
+    split_seed: int = 0,
 ) -> dict[str, object]:
     started = time.time()
 
     def documents(items: Sequence[tuple[str, str]]) -> list[str]:
         return [doc for _, text in items for doc in documents_from_text(text, doc_sep=doc_sep)]
 
-    train_files, val_files = split_files(files, val_ratio)
+    train_files, val_files = split_files(files, val_ratio, group_ids=group_ids, seed=split_seed)
     train_names = [name for name, _ in train_files]
     val_names = [name for name, _ in val_files]
+    train_group_count = len({group_ids[name].strip() for name in train_names}) if group_ids is not None else None
+    val_group_count = len({group_ids[name].strip() for name in val_names}) if group_ids is not None else None
+    group_manifest_sha256 = None
+    if group_ids is not None:
+        manifest_bytes = json.dumps(group_ids, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        group_manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
     trained_on: set[str] = set()
     if tokenizer_corpus is not None:
         trained_on = {name for name, _ in text_file_paths(tokenizer_corpus)}
@@ -190,6 +212,11 @@ def prepare(
         "format_version": 1,
         "training_mode": "synthetic_smoke" if smoke_mode else "standard",
         "tokenizer": tokenizer_meta,
+        "split_strategy": "group_hash" if group_ids is not None else "file_stride",
+        "split_seed": split_seed,
+        "group_manifest_sha256": group_manifest_sha256,
+        "train_group_count": train_group_count,
+        "val_group_count": val_group_count,
     }
     out_dir = Path(out_dir)
     out_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -210,8 +237,13 @@ def prepare(
         "files": len(files),
         "train_files": len(train_names),
         "val_files": len(val_names),
-        "val_stride": val_stride(val_ratio) if val_ratio > 0 else None,
+        "val_stride": val_stride(val_ratio) if val_ratio > 0 and group_ids is None else None,
         "val_fraction": round(len(val_names) / len(files), 4) if files else 0.0,
+        "split_strategy": "group_hash" if group_ids is not None else "file_stride",
+        "split_seed": split_seed,
+        "group_manifest_sha256": group_manifest_sha256,
+        "train_group_count": train_group_count,
+        "val_group_count": val_group_count,
         "doc_sep": doc_sep,
         "tokenizer_corpus": str(tokenizer_corpus) if tokenizer_corpus else None,
         "train_documents": len(train_docs),
@@ -245,6 +277,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--doc-sep", default="blank", help="blank | line | file, or a literal document separator string")
     parser.add_argument("--tokenizer-corpus", type=Path, default=None,
                         help="corpus the BPE merges were trained on; errors out if it contains val files")
+    parser.add_argument(
+        "--group-manifest",
+        type=Path,
+        default=None,
+        help="JSON object mapping every corpus-relative file path to its repository/project group ID",
+    )
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)
 
@@ -280,6 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         files = read_text_dir(args.corpus)
         if not files:
             raise SystemExit(f"no .txt files under {args.corpus}")
+    group_ids = load_group_manifest(args.group_manifest) if args.group_manifest is not None else None
     cfg = PackConfig(
         seq_len=seq_len,
         shard_tokens=shard_tokens if shard_tokens % seq_len == 0 else (shard_tokens // seq_len) * seq_len,
@@ -288,6 +327,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = prepare(
         files, tokenizer, args.out, cfg, val_ratio, args.engine, args.doc_sep,
         args.tokenizer_corpus, args.tokenizer_dir, smoke_mode,
+        group_ids=group_ids,
+        split_seed=seed,
     )
     report["tokenizer"] = tokenizer_meta
     report["tokenizer_vocab"] = tokenizer.vocab_size
