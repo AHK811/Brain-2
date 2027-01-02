@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -53,6 +54,11 @@ def synthetic_docs(total_tokens: int, seed: int = 0, doc_sentences: tuple[int, i
 
 
 DOC_SEPS = ("blank", "line", "file")
+
+
+def normalized_content_sha256(text: str) -> str:
+    normalized = " ".join(unicodedata.normalize("NFC", text).split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def documents_from_text(text: str, min_chars: int = 1, doc_sep: str = "blank") -> list[str]:

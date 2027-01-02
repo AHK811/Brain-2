@@ -110,10 +110,23 @@ class TransformerLM(nn.Module):
         loss_weights: Tensor | None = None,
     ) -> Tensor | tuple[Tensor, Tensor]:
         """Run the shared Transformer over caller-projected modality/text embeddings."""
-        h, balance = self._hidden_from_embeddings(inputs_embeds)
-        logits = self.lm_head(h)
         if targets is None:
-            return logits
+            h, _ = self._hidden_from_embeddings(inputs_embeds)
+            return self.lm_head(h)
+        logits, loss_sum, weight_sum, auxiliary = self.forward_embeddings_loss_components(
+            inputs_embeds, targets, loss_weights
+        )
+        loss = loss_sum / weight_sum.clamp_min(torch.finfo(weight_sum.dtype).tiny) + auxiliary
+        return logits, loss
+
+    def forward_embeddings_loss_components(
+        self,
+        inputs_embeds: Tensor,
+        targets: Tensor,
+        loss_weights: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        h, auxiliary = self._hidden_from_embeddings(inputs_embeds)
+        logits = self.lm_head(h)
         if targets.shape != inputs_embeds.shape[:2]:
             raise ValueError("targets must have the same B,T shape as inputs_embeds")
         losses = F.cross_entropy(
@@ -129,17 +142,27 @@ class TransformerLM(nn.Module):
             if not torch.isfinite(loss_weights).all() or (loss_weights < 0).any():
                 raise ValueError("loss_weights must be finite and non-negative")
             weights = weights * loss_weights
-        loss = (losses * weights).sum() / weights.sum().clamp_min(torch.finfo(weights.dtype).tiny)
-        if self.training:
-            loss = loss + balance
-        return logits, loss
+        return logits, (losses * weights).sum(), weights.sum(), auxiliary
+
+    def forward_loss_components(
+        self,
+        ids: Tensor,
+        targets: Tensor,
+        loss_weights: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        return self.forward_embeddings_loss_components(self.token_emb(ids), targets, loss_weights)
 
     def forward(
         self,
         ids: Tensor,
         targets: Tensor | None = None,
         loss_weights: Tensor | None = None,
-    ) -> Tensor | tuple[Tensor, Tensor]:
+        return_loss_components: bool = False,
+    ) -> Tensor | tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        if return_loss_components:
+            if targets is None:
+                raise ValueError("loss components require targets")
+            return self.forward_loss_components(ids, targets, loss_weights)
         embeddings = self.token_emb(ids)
         return self.forward_embeddings(embeddings, targets, loss_weights)
 

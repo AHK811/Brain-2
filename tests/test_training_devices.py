@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import replace
 
+import numpy as np
 import pytest
 import torch
 
@@ -10,7 +11,7 @@ from brainlab.data.pack import PackConfig, pack_and_write
 from brainlab.model.gpt import TransformerLM
 from brainlab.spec.config import load_model_spec
 from brainlab.train.checkpoint import latest_checkpoint, load_payload, rotate, save_checkpoint
-from brainlab.train.train import resolve_device, resolve_dtype, train
+from brainlab.train.train import batch_weight, resolve_device, resolve_dtype, train
 
 
 @pytest.fixture
@@ -72,6 +73,15 @@ def test_cuda_index_is_checked(monkeypatch):
         resolve_device("cuda:1")
 
 
+def test_batch_weight_ignores_weights_for_unlabelled_targets() -> None:
+    batch = (
+        np.zeros((1, 2), dtype=np.int64),
+        np.array([[-1, 3]], dtype=np.int64),
+        np.array([[10.0, 2.0]], dtype=np.float32),
+    )
+    assert batch_weight(batch) == 2.0
+
+
 def test_checkpointed_backward_matches_eager(tiny_spec):
     eager = TransformerLM(tiny_spec)
     checkpointed = TransformerLM(tiny_spec, gradient_checkpoint=True)
@@ -113,6 +123,8 @@ def test_cpu_training_resume_and_batch_contract(tmp_path, training_args):
     assert actual["step"] == 2
     assert actual["cfg"]["start_batch"] == 4
     assert actual["cfg"]["best_val"] == expected["cfg"]["best_val"]
+    assert set(actual["cfg"]["data_provenance"]) == {"train", "validation"}
+    assert all(actual["cfg"]["data_provenance"].values())
     for name, weight in expected["model"].items():
         torch.testing.assert_close(actual["model"][name], weight, rtol=0, atol=0)
     for flag, value, field in (("--accum", "1", "accum_steps"), ("--steps", "3", "total_steps")):

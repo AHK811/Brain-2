@@ -16,5 +16,10 @@ def test_colab_training_notebook_is_valid_json_and_python() -> None:
 
     source = "\n".join("".join(cell["source"]) for cell in notebook["cells"])
     assert "TARGET_TOKENS = 200_000_000" in source
+    assert "EVAL_BATCHES = 64" in source
     assert "--stream-files" in source
     assert "--n-experts" in source
+    assert "normalized_content_sha256" in source
+    assert "split_data_provenance" in source
+    assert '"data_provenance": DATA_PROVENANCE' in source
+    assert "DATA_FINGERPRINT" not in source

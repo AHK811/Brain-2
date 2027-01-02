@@ -21,7 +21,7 @@ from brainlab.model.gpt import TransformerLM
 from brainlab.spec.config import ModelSpec, load_model_spec, load_raw_config
 from brainlab.tok.reference import Tokenizer
 from brainlab.train.checkpoint import latest_checkpoint, load_checkpoint, rotate, save_checkpoint
-from brainlab.train.objective import ObjectiveConfig, ObjectiveShards, validate_resume_config
+from brainlab.train.objective import ObjectiveConfig, ObjectiveShards, split_data_provenance, validate_resume_config
 from brainlab.train.optimizer import build_optimizers, peak_lrs, scale_lr
 from brainlab.train.trainability import configure_trainable_parameters
 from brainlab.train.schedule import LRSchedule, tokens_per_step
@@ -104,6 +104,7 @@ def spec_with_expert_count(spec: ModelSpec, n_experts: int | None) -> ModelSpec:
         name=f"{spec.name}-{'dense' if dense else f'experts-{n_experts}'}",
         n_experts=n_experts,
         experts_per_token=min(spec.experts_per_token, n_experts),
+        mlp_hidden=(spec.experts_per_token + int(spec.shared_expert)) * spec.mlp_hidden if dense else spec.mlp_hidden,
         router_aux_loss_coef=0.0 if dense else spec.router_aux_loss_coef,
         router_z_loss_coef=0.0 if dense else spec.router_z_loss_coef,
         shared_expert=False if dense else spec.shared_expert,
@@ -201,8 +202,14 @@ def move_batch(batch: tuple[np.ndarray, ...], device: torch.device) -> tuple[tor
     weights = None
     if len(batch) > 2:
         weights = torch.from_numpy(np.ascontiguousarray(batch[2])).to(device, non_blocking=True)
-    labelled = float(batch[2].sum()) if weights is not None else float(np.count_nonzero(batch[1] != -1))
+    labelled = batch_weight(batch)
     return ids, targets, weights, labelled
+
+
+def batch_weight(batch: tuple[np.ndarray, ...]) -> float:
+    if len(batch) > 2:
+        return float((batch[2] * (batch[1] != -1)).sum())
+    return float(np.count_nonzero(batch[1] != -1))
 
 
 def atomic_optimizer_step(
@@ -438,7 +445,7 @@ def train(argv: Sequence[str] | None = None) -> int:
         "val_sequences": len(val_view),
         "objective": objective.as_dict(),
         "loss_weights": train_view.provenance["loss_weights"],
-        "data_provenance": train_view.provenance["sha256"],
+        "data_provenance": split_data_provenance(train_view.provenance, val_view.provenance),
         "tokenizer": train_view.provenance["tokenizer"],
         "schedule": schedule.as_dict(),
         "peak_lrs": peaks,
@@ -529,13 +536,23 @@ def train(argv: Sequence[str] | None = None) -> int:
 
     while step < total_steps:
         scale_lr(optims, schedule.factor_at(step), peaks)
-        accumulated = torch.zeros((), device=device)
-        for _ in range(accum):
-            ids, targets, weights, _ = move_batch(next(data), device)
+        accumulation_window = [next(data) for _ in range(accum)]
+        total_weight = sum(batch_weight(batch) for batch in accumulation_window)
+        normalizer = total_weight if total_weight > 0 else 1.0
+        accumulated_loss_sum = torch.zeros((), device=device)
+        accumulated_weight_sum = torch.zeros((), device=device)
+        accumulated_auxiliary = torch.zeros((), device=device)
+        for batch in accumulation_window:
+            ids, targets, weights, _ = move_batch(batch, device)
             with torch.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
-                _, loss = compute(ids, targets, weights)
-            scaler.scale(loss / accum).backward()
-            accumulated += loss.detach().float()
+                _, loss_sum, weight_sum, auxiliary = compute(
+                    ids, targets, weights, return_loss_components=True
+                )
+            loss = loss_sum / normalizer + auxiliary / accum
+            scaler.scale(loss).backward()
+            accumulated_loss_sum += loss_sum.detach().float()
+            accumulated_weight_sum += weight_sum.detach().float()
+            accumulated_auxiliary += auxiliary.detach().float() / accum
         window_tokens += header["tokens_per_step"]
         tokens_seen += header["tokens_per_step"]
 
@@ -549,7 +566,11 @@ def train(argv: Sequence[str] | None = None) -> int:
         zero_grad_streak = zero_grad_streak + 1 if gnorm == 0.0 else 0
 
         step += 1
-        mean_loss = float(accumulated) / accum
+        mean_loss = float(
+            accumulated_loss_sum
+            / accumulated_weight_sum.clamp_min(torch.finfo(accumulated_weight_sum.dtype).tiny)
+            + accumulated_auxiliary
+        )
         ema_loss = mean_loss if ema_loss is None else 0.9 * ema_loss + 0.1 * mean_loss
 
         if step % log_every == 0 or step == total_steps:

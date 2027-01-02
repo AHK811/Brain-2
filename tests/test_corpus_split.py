@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from brainlab.data.corpus import documents_from_text, split_files, val_stride
+from brainlab.data.corpus import documents_from_text, normalized_content_sha256, split_files, val_stride
 from brainlab.data.pack import PackConfig
 from brainlab.data.prepare import byte_tokenizer, encode_docs, load_group_manifest, prepare, validate_tokenizer
 
@@ -34,6 +34,11 @@ def test_val_ratio_needs_the_inverse_number_of_files() -> None:
     assert val_stride(0.25) == 4
     train, val = split_files(files(400), 0.005)
     assert len(val) == 2 and len(train) == 398
+
+
+def test_normalized_content_fingerprint_joins_whitespace_and_unicode_equivalents() -> None:
+    assert normalized_content_sha256("cafe\u0301\n  text") == normalized_content_sha256("café text")
+    assert normalized_content_sha256("café text") != normalized_content_sha256("café texts")
 
 
 def test_group_split_is_deterministic_and_repository_disjoint() -> None:

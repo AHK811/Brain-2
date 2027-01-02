@@ -18,6 +18,7 @@ from brainlab.train.objective import (
     ObjectiveShards,
     ThoughtSpans,
     control_id,
+    split_data_provenance,
     tokenizer_provenance,
     validate_resume_config,
 )
@@ -284,6 +285,34 @@ def test_weighted_cross_entropy_matches_a_manual_reduction(smoke_spec) -> None:
     assert torch.allclose(loss, manual, atol=1e-6), f"{loss} != {manual}"
 
 
+def test_accumulated_weighted_loss_gradients_match_one_concatenated_batch(smoke_spec) -> None:
+    torch.manual_seed(0)
+    whole_batch_model = TransformerLM(smoke_spec).eval()
+    accumulated_model = TransformerLM(smoke_spec).eval()
+    accumulated_model.load_state_dict(whole_batch_model.state_dict())
+    ids = torch.randint(0, smoke_spec.vocab_size, (2, 6))
+    targets = torch.randint(0, smoke_spec.vocab_size, (2, 6))
+    weights = torch.zeros(2, 6)
+    weights[0, :1] = 1.0
+    weights[1, :5] = 1.0
+
+    _, combined_loss = whole_batch_model(ids, targets, weights)
+    combined_loss.backward()
+
+    total_weight = weights.sum()
+    for row in range(ids.shape[0]):
+        _, loss_sum, _, auxiliary = accumulated_model(
+            ids[row : row + 1], targets[row : row + 1], weights[row : row + 1],
+            return_loss_components=True,
+        )
+        (loss_sum / total_weight + auxiliary / ids.shape[0]).backward()
+
+    for combined_parameter, accumulated_parameter in zip(
+        whole_batch_model.parameters(), accumulated_model.parameters(), strict=True
+    ):
+        assert torch.allclose(combined_parameter.grad, accumulated_parameter.grad, atol=1e-6, rtol=1e-5)
+
+
 def test_weighted_loss_ignores_a_zero_weight_position_however_wrong_it_is(smoke_spec) -> None:
     torch.manual_seed(0)
     model = TransformerLM(smoke_spec).eval()
@@ -322,9 +351,29 @@ def test_objective_config_and_control_lookup_are_strict() -> None:
 
 
 def test_resume_refuses_a_run_whose_objective_or_schedule_changed() -> None:
-    saved = {"objective": {"thought_weight": 2.0}, "schedule": {"decay": "wsd"}, "peak_lrs": [0.02], "data_provenance": "a", "tokenizer": "t"}
+    saved = {
+        "objective": {"thought_weight": 2.0},
+        "schedule": {"decay": "wsd"},
+        "peak_lrs": [0.02],
+        "data_provenance": {"train": "train-sha", "validation": "validation-sha"},
+        "tokenizer": "t",
+    }
     validate_resume_config(saved, dict(saved))
     with pytest.raises(SystemExit, match="objective"):
         validate_resume_config(saved, {**saved, "objective": {"thought_weight": 1.0}})
+    with pytest.raises(SystemExit, match="data_provenance"):
+        validate_resume_config(
+            saved,
+            {**saved, "data_provenance": {"train": "train-sha", "validation": "different-val-sha"}},
+        )
+
+
+def test_split_data_provenance_requires_and_preserves_both_split_fingerprints() -> None:
+    assert split_data_provenance({"sha256": "train-sha"}, {"sha256": "validation-sha"}) == {
+        "train": "train-sha",
+        "validation": "validation-sha",
+    }
+    with pytest.raises(ValueError, match="validation data provenance"):
+        split_data_provenance({"sha256": "train-sha"}, {})
     with pytest.raises(SystemExit, match="provenance"):
         validate_resume_config({}, {"objective": {"thought_weight": 2.0}})

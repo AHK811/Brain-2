@@ -49,6 +49,16 @@ def tokenizer_provenance(tokenizer: Any) -> dict[str, Any]:
     return {"sha256": digest, "vocab_size": tokenizer.vocab_size, "special_tokens": special_tokens}
 
 
+def split_data_provenance(train: Mapping[str, Any], validation: Mapping[str, Any]) -> dict[str, str]:
+    fingerprints = {}
+    for split_name, provenance in (("train", train), ("validation", validation)):
+        fingerprint = provenance.get("sha256")
+        if not isinstance(fingerprint, str) or not fingerprint:
+            raise ValueError(f"{split_name} data provenance is missing a SHA-256 fingerprint")
+        fingerprints[split_name] = fingerprint
+    return fingerprints
+
+
 def control_id(tokenizer: Any, text: str) -> int:
     if not hasattr(tokenizer, "special_id"):
         raise ValueError("this objective requires a tokenizer with explicit control tokens")
