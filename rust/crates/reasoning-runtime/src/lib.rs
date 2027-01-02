@@ -306,7 +306,7 @@ pub enum SelectionMode {
     SelfConsistency,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct InferenceBudget {
     pub candidates: usize,
     pub max_new_tokens: usize,
@@ -422,7 +422,6 @@ pub async fn route<G: CandidateGenerator>(
                         .then_with(|| left.model_score.total_cmp(&right.model_score))
                         .then_with(|| right_index.cmp(left_index))
                 })
-                .map(|(index, candidate)| (index, candidate))
                 .ok_or_else(|| "no candidate selected".to_string())?;
             let count = selected
                 .1
@@ -562,6 +561,15 @@ mod tests {
         assert!(budget_for(Difficulty::Medium, 0).is_err());
     }
 
+    #[test]
+    fn inference_budget_serializes_for_router_results() {
+        let budget = budget_for(Difficulty::Medium, 128).unwrap();
+        let serialized = serde_json::to_value(budget).expect("budget serializes");
+
+        assert_eq!(serialized["candidates"], 3);
+        assert_eq!(serialized["max_new_tokens"], 128);
+    }
+
     struct MockGenerator;
 
     impl CandidateGenerator for MockGenerator {
@@ -572,7 +580,7 @@ mod tests {
             seed: u64,
         ) -> Result<GeneratedCandidate, String> {
             assert!(max_new_tokens > 0);
-            let answer = if seed % 3 == 0 { "5" } else { "4" };
+            let answer = if seed.is_multiple_of(3) { "5" } else { "4" };
             Ok(GeneratedCandidate {
                 completion: completion(answer),
                 model_score: seed as f64,
