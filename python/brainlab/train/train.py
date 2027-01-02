@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import math
 import subprocess
@@ -17,7 +18,7 @@ from brainlab.data.shards import ShardBatcher, TokenShards
 from brainlab.export.to_safetensors import load_model as load_safetensors_model
 from brainlab.export.to_safetensors import save_model
 from brainlab.model.gpt import TransformerLM
-from brainlab.spec.config import load_model_spec, load_raw_config
+from brainlab.spec.config import ModelSpec, load_model_spec, load_raw_config
 from brainlab.tok.reference import Tokenizer
 from brainlab.train.checkpoint import latest_checkpoint, load_checkpoint, rotate, save_checkpoint
 from brainlab.train.objective import ObjectiveConfig, ObjectiveShards, validate_resume_config
@@ -37,6 +38,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, or cuda:N")
     parser.add_argument("--dtype", choices=("auto", "fp16", "bf16", "fp32"), default="auto")
     parser.add_argument("--optimizer", choices=("muon", "adamw", "adam", "sgd", "rmsprop"), default=None)
+    parser.add_argument("--n-experts", type=int, choices=(1, 4, 8, 12, 16), default=None,
+                        help="override routed expert count for a controlled architecture ablation")
     parser.add_argument("--trainable-prefix", action="append", default=None, help="train only matching module prefixes; repeatable")
     parser.add_argument("--freeze-prefix", action="append", default=[], help="freeze matching module prefixes; repeatable")
     parser.add_argument("--steps", type=int, default=None)
@@ -87,6 +90,28 @@ def resolve_dtype(name: str, device: torch.device) -> str:
     if name == "bf16" and not native_bf16:
         raise SystemExit("this CUDA device does not support native BF16; use --dtype fp16")
     return name
+
+
+def spec_with_expert_count(spec: ModelSpec, n_experts: int | None) -> ModelSpec:
+    if n_experts is None or n_experts == spec.n_experts:
+        return spec
+    if n_experts not in {1, 4, 8, 12, 16}:
+        raise ValueError("n_experts must be one of 1, 4, 8, 12 or 16")
+
+    dense = n_experts == 1
+    candidate = dataclasses.replace(
+        spec,
+        name=f"{spec.name}-{'dense' if dense else f'experts-{n_experts}'}",
+        n_experts=n_experts,
+        experts_per_token=min(spec.experts_per_token, n_experts),
+        router_aux_loss_coef=0.0 if dense else spec.router_aux_loss_coef,
+        router_z_loss_coef=0.0 if dense else spec.router_z_loss_coef,
+        shared_expert=False if dense else spec.shared_expert,
+        param_budget=1,
+    )
+    candidate = dataclasses.replace(candidate, param_budget=candidate.param_count)
+    candidate.validate()
+    return candidate
 
 
 def git_state() -> str:
@@ -286,7 +311,7 @@ def train(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     configure_stdout()
     raw = load_raw_config()
-    spec = load_model_spec()
+    spec = spec_with_expert_count(load_model_spec(), args.n_experts)
 
     batch_cfg = raw["batch"]
     sched_cfg = raw["schedule"]
@@ -397,6 +422,8 @@ def train(argv: Sequence[str] | None = None) -> int:
 
     peaks = peak_lrs(optims)
     run_config = {
+        "n_experts": spec.n_experts,
+        "model_name": spec.name,
         "seed": seed,
         "seq_len": seq_len,
         "micro_batch": micro_batch,

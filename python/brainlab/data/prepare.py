@@ -160,7 +160,7 @@ def _replace_split_directories(staged_root: Path, out_dir: Path) -> None:
 
 
 def prepare(
-    files: Sequence[tuple[str, str]],
+    files: Sequence[tuple[str, str | Path]],
     tokenizer: Tokenizer,
     out_dir: Path,
     cfg: PackConfig,
@@ -172,11 +172,15 @@ def prepare(
     smoke_mode: bool = False,
     group_ids: dict[str, str] | None = None,
     split_seed: int = 0,
+    stream_files: bool = False,
 ) -> dict[str, object]:
     started = time.time()
 
-    def documents(items: Sequence[tuple[str, str]]) -> list[str]:
-        return [doc for _, text in items for doc in documents_from_text(text, doc_sep=doc_sep)]
+    def source_text(source: str | Path) -> str:
+        return source.read_text(encoding="utf-8", errors="replace") if isinstance(source, Path) else source
+
+    def documents(items: Sequence[tuple[str, str | Path]]) -> list[str]:
+        return [doc for _, source in items for doc in documents_from_text(source_text(source), doc_sep=doc_sep)]
 
     train_files, val_files = split_files(files, val_ratio, group_ids=group_ids, seed=split_seed)
     train_names = [name for name, _ in train_files]
@@ -196,16 +200,43 @@ def prepare(
                 f"the tokenizer was trained on {len(overlap)} of the {len(val_names)} val files "
                 f"(for example {overlap[:3]}); train it on the train split only"
             )
-    train_docs, used_engine = encode_docs(tokenizer, documents(train_files), engine, tokenizer_dir)
-    val_docs, _ = encode_docs(tokenizer, documents(val_files), engine, tokenizer_dir)
-    if not train_docs or not val_docs:
-        raise SystemExit("every document tokenized to nothing; check the tokenizer and corpus")
-    train_stream = pack_stream(train_docs, cfg)
-    val_stream = pack_stream(val_docs, cfg)
-    if train_stream.size == 0 or val_stream.size == 0:
-        raise SystemExit(f"packing produced train={train_stream.size} val={val_stream.size} tokens")
-    train_shards = split_shards(train_stream, cfg)
-    val_shards = split_shards(val_stream, cfg)
+    if stream_files:
+        train_counts = {"documents": 0, "tokens": 0, "engines": set()}
+        val_counts = {"documents": 0, "tokens": 0, "engines": set()}
+
+        def file_shards(items: Sequence[tuple[str, str | Path]], counts: dict[str, object]):
+            for _, source in items:
+                text_docs = documents_from_text(source_text(source), doc_sep=doc_sep)
+                if not text_docs:
+                    continue
+                encoded_docs, selected_engine = encode_docs(tokenizer, text_docs, engine, tokenizer_dir)
+                counts["documents"] += len(encoded_docs)
+                counts["engines"].add(selected_engine)
+                stream = pack_stream(encoded_docs, cfg)
+                counts["tokens"] += int(stream.size)
+                yield from split_shards(stream, cfg)
+
+        train_shard_source = file_shards(train_files, train_counts)
+        val_shard_source = file_shards(val_files, val_counts)
+        train_doc_count = 0
+        val_doc_count = 0
+        train_token_count = 0
+        val_token_count = 0
+    else:
+        train_docs, used_engine = encode_docs(tokenizer, documents(train_files), engine, tokenizer_dir)
+        val_docs, _ = encode_docs(tokenizer, documents(val_files), engine, tokenizer_dir)
+        if not train_docs or not val_docs:
+            raise SystemExit("every document tokenized to nothing; check the tokenizer and corpus")
+        train_stream = pack_stream(train_docs, cfg)
+        val_stream = pack_stream(val_docs, cfg)
+        train_doc_count = len(train_docs)
+        val_doc_count = len(val_docs)
+        train_token_count = int(train_stream.size)
+        val_token_count = int(val_stream.size)
+        train_shard_source = split_shards(train_stream, cfg)
+        val_shard_source = split_shards(val_stream, cfg)
+    if not stream_files and (train_token_count == 0 or val_token_count == 0):
+        raise SystemExit(f"packing produced train={train_token_count} val={val_token_count} tokens")
     tokenizer_meta = tokenizer_provenance(tokenizer)
     manifest_metadata = {
         "data_format": "pretraining",
@@ -222,13 +253,22 @@ def prepare(
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     staged_root = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.prepare.", dir=out_dir.parent))
     try:
-        write_shards(train_shards, staged_root / "train", "train", cfg, train_names, metadata=manifest_metadata)
-        write_shards(val_shards, staged_root / "val", "val", cfg, val_names, metadata=manifest_metadata)
+        train_shards = write_shards(train_shard_source, staged_root / "train", "train", cfg, train_names, metadata=manifest_metadata)
+        val_shards = write_shards(val_shard_source, staged_root / "val", "val", cfg, val_names, metadata=manifest_metadata)
+        if stream_files:
+            train_doc_count = int(train_counts["documents"])
+            val_doc_count = int(val_counts["documents"])
+            train_token_count = int(train_counts["tokens"])
+            val_token_count = int(val_counts["tokens"])
+            selected_engines = train_counts["engines"] | val_counts["engines"]
+            used_engine = next(iter(selected_engines)) if len(selected_engines) == 1 else "mixed"
+        if not train_shards or not val_shards:
+            raise SystemExit(f"packing produced train={train_token_count} val={val_token_count} tokens")
         staged_train_sequences = _validate_split(staged_root / "train", cfg.seq_len)
         staged_val_sequences = _validate_split(staged_root / "val", cfg.seq_len)
-        if staged_train_sequences != int(train_stream.size) // cfg.seq_len:
+        if staged_train_sequences != train_token_count // cfg.seq_len:
             raise SystemExit("staged train shard count does not match the packed token stream")
-        if staged_val_sequences != int(val_stream.size) // cfg.seq_len:
+        if staged_val_sequences != val_token_count // cfg.seq_len:
             raise SystemExit("staged val shard count does not match the packed token stream")
         _replace_split_directories(staged_root, out_dir)
     finally:
@@ -246,14 +286,15 @@ def prepare(
         "val_group_count": val_group_count,
         "doc_sep": doc_sep,
         "tokenizer_corpus": str(tokenizer_corpus) if tokenizer_corpus else None,
-        "train_documents": len(train_docs),
-        "val_documents": len(val_docs),
-        "tokens_train": int(train_stream.size),
-        "tokens_val": int(val_stream.size),
-        "train_sequences": int(train_stream.size) // cfg.seq_len,
-        "val_sequences": int(val_stream.size) // cfg.seq_len,
+        "train_documents": train_doc_count,
+        "val_documents": val_doc_count,
+        "tokens_train": train_token_count,
+        "tokens_val": val_token_count,
+        "train_sequences": train_token_count // cfg.seq_len,
+        "val_sequences": val_token_count // cfg.seq_len,
         "shards_train": len(train_shards),
         "shards_val": len(val_shards),
+        "stream_files": stream_files,
         "seq_len": cfg.seq_len,
         "shard_tokens": cfg.shard_tokens,
         "engine": used_engine,
@@ -275,6 +316,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--val-ratio", type=float, default=None)
     parser.add_argument("--engine", choices=("auto", "rust", "python"), default="auto")
     parser.add_argument("--doc-sep", default="blank", help="blank | line | file, or a literal document separator string")
+    parser.add_argument("--stream-files", action="store_true",
+                        help="read, tokenize and write one corpus file at a time to bound preparation memory")
     parser.add_argument("--tokenizer-corpus", type=Path, default=None,
                         help="corpus the BPE merges were trained on; errors out if it contains val files")
     parser.add_argument(
@@ -315,7 +358,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.synthetic:
         files = [(f"{index:06d}.txt", text) for index, text in enumerate(synthetic_docs(args.synthetic, seed=seed))]
     else:
-        files = read_text_dir(args.corpus)
+        files = text_file_paths(args.corpus) if args.stream_files else read_text_dir(args.corpus)
         if not files:
             raise SystemExit(f"no .txt files under {args.corpus}")
     group_ids = load_group_manifest(args.group_manifest) if args.group_manifest is not None else None
@@ -329,11 +372,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.tokenizer_corpus, args.tokenizer_dir, smoke_mode,
         group_ids=group_ids,
         split_seed=seed,
+        stream_files=args.stream_files,
     )
     report["tokenizer"] = tokenizer_meta
     report["tokenizer_vocab"] = tokenizer.vocab_size
     report["training_mode"] = "synthetic_smoke" if smoke_mode else "standard"
-    report["corpus_words"] = sum(len(text.split()) for _, text in files)
+    report["corpus_words"] = sum(
+        len((source.read_text(encoding="utf-8", errors="replace") if isinstance(source, Path) else source).split())
+        for _, source in files
+    )
     (args.out / "prepare_report.json").parent.mkdir(parents=True, exist_ok=True)
     (args.out / "prepare_report.json").write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps(report, indent=2, sort_keys=True))

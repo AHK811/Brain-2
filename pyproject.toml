@@ -12,7 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gpu = ["triton>=3.0"]
-data = ["huggingface_hub>=0.23"]
+data = ["huggingface_hub>=0.23", "datasets>=3.0"]
 encoders = ["transformers>=4.50", "pillow>=10", "soundfile>=0.12"]
 voice = ["kokoro>=0.2.3", "soundfile>=0.12"]
 dev = ["pytest>=8", "ruff>=0.6"]

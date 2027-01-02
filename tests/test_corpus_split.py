@@ -115,6 +115,44 @@ def test_prepare_records_repository_disjoint_split_provenance(tmp_path: Path) ->
     assert val_manifest["metadata"]["group_manifest_sha256"] == report["group_manifest_sha256"]
 
 
+def test_prepare_can_pack_grouped_files_incrementally(tmp_path: Path) -> None:
+    source_dir = tmp_path / "source"
+    corpus = []
+    for repo in range(4):
+        for index in range(2):
+            path = source_dir / f"repo-{repo}" / f"file-{index}.txt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"repository {repo} file {index} text. " * 12, encoding="utf-8")
+            corpus.append((path.relative_to(source_dir).as_posix(), path))
+    groups = {name: name.split("/", 1)[0] for name, _ in corpus}
+    tokenizer = byte_tokenizer()
+    cfg = PackConfig(seq_len=4, shard_tokens=64, eos_id=tokenizer.eos_id)
+
+    report = prepare(
+        corpus,
+        tokenizer,
+        tmp_path / "packed",
+        cfg,
+        0.25,
+        engine="python",
+        group_ids=groups,
+        split_seed=23,
+        stream_files=True,
+    )
+
+    assert report["stream_files"] is True
+    assert report["tokens_train"] > 0
+    assert report["tokens_val"] > 0
+    assert report["train_documents"] > 0
+    assert report["val_documents"] > 0
+    assert report["split_strategy"] == "group_hash"
+    train_manifest = json.loads(next((tmp_path / "packed" / "train").glob("*.json")).read_text(encoding="utf-8"))
+    val_manifest = json.loads(next((tmp_path / "packed" / "val").glob("*.json")).read_text(encoding="utf-8"))
+    train_groups = {groups[name] for name in train_manifest["source_files"]}
+    val_groups = {groups[name] for name in val_manifest["source_files"]}
+    assert train_groups.isdisjoint(val_groups)
+
+
 def test_document_separation_is_a_choice_not_an_assumption() -> None:
     paragraphs = "first para line one\nstill first para\n\nsecond para\n\nthird para\n"
     assert documents_from_text(paragraphs) == ["first para line one\nstill first para", "second para", "third para"]
